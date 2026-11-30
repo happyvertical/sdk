@@ -1,5 +1,12 @@
 # @happyvertical/comfyui
 
+## 0.120.0
+
+### Patch Changes
+
+- @happyvertical/logger@0.120.0
+- @happyvertical/utils@0.120.0
+
 ## 0.119.0
 
 ### Patch Changes

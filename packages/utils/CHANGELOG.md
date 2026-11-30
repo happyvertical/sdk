@@ -1,5 +1,7 @@
 # @happyvertical/utils
 
+## 0.120.0
+
 ## 0.119.0
 
 ### Minor Changes

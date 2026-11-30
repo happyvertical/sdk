@@ -1,5 +1,12 @@
 # @happyvertical/geo
 
+## 0.120.0
+
+### Patch Changes
+
+- @happyvertical/cache@0.120.0
+- @happyvertical/utils@0.120.0
+
 ## 0.119.0
 
 ### Patch Changes
