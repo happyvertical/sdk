@@ -256,8 +256,9 @@ async addOverlay(
 
 Each Buffer method has a file-path counterpart that reads the input path(s)
 directly and writes to `outputPath` without loading the video into memory.
-They resolve to `outputPath` and throw if `outputPath` equals an input path;
-a partial output is removed when FFmpeg fails.
+They resolve to `outputPath` and throw if `outputPath` is (or aliases) an
+input. FFmpeg writes a sibling temp file that is renamed over `outputPath` on
+success, so a failed run leaves any existing output untouched.
 
 ```typescript
 transcodeFile(inputPath, outputPath, options: TranscodeOptions): Promise<string>

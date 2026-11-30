@@ -3,9 +3,17 @@
  * not installed.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtemp, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  link,
+  mkdtemp,
+  open,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FFmpegProcessor } from './index.js';
@@ -320,7 +328,9 @@ describe.skipIf(!available)('FFmpegProcessor (unmocked ffmpeg)', () => {
       expect(result).toBe(out);
       expect(calls).toHaveLength(1);
       expect(calls[0][calls[0].indexOf('-i') + 1]).toBe(source);
-      expect(calls[0].at(-1)).toBe(out);
+      // Written to a sibling temp file, then renamed onto `out`
+      expect(dirname(calls[0].at(-1) as string)).toBe(dirname(out));
+      expect(calls[0].at(-1)).not.toBe(source);
       expectFaststart(await topLevelBoxes(out));
     });
 
@@ -356,7 +366,11 @@ describe.skipIf(!available)('FFmpegProcessor (unmocked ffmpeg)', () => {
         ),
       ).toBe(overlaid);
 
-      expect(calls.map((c) => c.at(-1))).toEqual([mixed, cat, overlaid]);
+      expect(calls.map((c) => dirname(c.at(-1) as string))).toEqual([
+        dir,
+        dir,
+        dir,
+      ]);
       for (const out of [mixed, cat, overlaid]) {
         expectFaststart(await topLevelBoxes(out));
       }
@@ -376,6 +390,25 @@ describe.skipIf(!available)('FFmpegProcessor (unmocked ffmpeg)', () => {
         processor.transcodeFile(bad, out, { format: 'mp4' }),
       ).rejects.toThrow();
       await expect(stat(out)).rejects.toThrow();
+    });
+
+    it('keeps an existing output intact when ffmpeg fails', async () => {
+      const bad = join(dir, 'not-a-video-2.mp4');
+      await writeFile(bad, 'nope');
+      const out = join(dir, 'existing-out.mp4');
+      await writeFile(out, 'sentinel');
+      await expect(
+        processor.transcodeFile(bad, out, { format: 'mp4' }),
+      ).rejects.toThrow();
+      expect(await readFile(out, 'utf8')).toBe('sentinel');
+    });
+
+    it('rejects an output that aliases the input (hard link)', async () => {
+      const alias = join(dir, 'alias.mp4');
+      await link(source, alias);
+      await expect(
+        processor.transcodeFile(source, alias, { format: 'mp4' }),
+      ).rejects.toThrow(/differ/);
     });
 
     it('keeps the Buffer API returning equivalent Buffers', async () => {

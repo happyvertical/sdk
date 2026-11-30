@@ -6,9 +6,9 @@
 
 import { execFile } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 import { createLogger, type Logger } from '@happyvertical/logger';
@@ -292,26 +292,48 @@ export class FFmpegProcessor implements VideoProcessor {
   }
 
   /**
-   * Refuse to write an output over one of its inputs.
+   * Refuse to write an output over one of its inputs, including through
+   * symlinks, hard links or case-insensitive path aliases.
    */
-  private assertDistinctPaths(inputs: string[], outputPath: string): void {
+  private async assertDistinctPaths(
+    inputs: string[],
+    outputPath: string,
+  ): Promise<void> {
     const out = resolve(outputPath);
-    if (inputs.some((input) => resolve(input) === out)) {
-      throw new ValidationError('outputPath must differ from the input path');
+    const outStat = await stat(out).catch(() => null);
+    for (const input of inputs) {
+      let same = resolve(input) === out;
+      if (!same && outStat) {
+        const inStat = await stat(input).catch(() => null);
+        same =
+          !!inStat && inStat.dev === outStat.dev && inStat.ino === outStat.ino;
+      }
+      if (same) {
+        throw new ValidationError('outputPath must differ from the input path');
+      }
     }
   }
 
   /**
-   * Run FFmpeg writing to `outputPath`, removing a partial output on failure.
+   * Run FFmpeg writing to `outputPath`.
+   *
+   * FFmpeg writes a sibling temp file that replaces `outputPath` only on
+   * success, so a failed run never leaves a partial file or destroys an
+   * existing one.
    */
   private async runFFmpegToFile(
     args: string[],
     outputPath: string,
   ): Promise<string> {
+    const partialPath = join(
+      dirname(outputPath),
+      `.${basename(outputPath)}.${crypto.randomUUID()}.partial${extname(outputPath)}`,
+    );
     try {
-      await this.runFFmpeg([...args, outputPath]);
+      await this.runFFmpeg([...args, partialPath]);
+      await rename(partialPath, outputPath);
     } catch (error) {
-      await rm(outputPath, { force: true });
+      await rm(partialPath, { force: true });
       throw error;
     }
     return outputPath;
@@ -357,7 +379,7 @@ export class FFmpegProcessor implements VideoProcessor {
     outputPath: string,
     options: TranscodeOptions,
   ): Promise<string> {
-    this.assertDistinctPaths([inputPath], outputPath);
+    await this.assertDistinctPaths([inputPath], outputPath);
     const args = ['-y', '-i', inputPath];
 
     // Time trimming
@@ -541,7 +563,7 @@ export class FFmpegProcessor implements VideoProcessor {
     const tempDir = this.createTempDir();
 
     try {
-      this.assertDistinctPaths([inputPath], outputPath);
+      await this.assertDistinctPaths([inputPath], outputPath);
       let filterComplex = '';
       const inputs = ['-i', inputPath];
 
@@ -551,7 +573,7 @@ export class FFmpegProcessor implements VideoProcessor {
           'png',
           tempDir,
         );
-        this.assertDistinctPaths([imagePath], outputPath);
+        await this.assertDistinctPaths([imagePath], outputPath);
         inputs.push('-i', imagePath);
 
         const pos = this.getOverlayPosition(overlay.position);
@@ -765,7 +787,7 @@ export class FFmpegProcessor implements VideoProcessor {
     if (inputPaths.length === 0) {
       throw new ValidationError('concatenateFiles requires at least one input');
     }
-    this.assertDistinctPaths(inputPaths, outputPath);
+    await this.assertDistinctPaths(inputPaths, outputPath);
 
     const tempDir = this.createTempDir();
     try {
@@ -821,7 +843,7 @@ export class FFmpegProcessor implements VideoProcessor {
     outputPath: string,
     options: AudioMixOptions = {},
   ): Promise<string> {
-    this.assertDistinctPaths([videoPath, audioPath], outputPath);
+    await this.assertDistinctPaths([videoPath, audioPath], outputPath);
 
     const mode = options.mode ?? 'replace';
     const args = ['-y', '-i', videoPath, '-i', audioPath];
@@ -907,7 +929,7 @@ export class FFmpegProcessor implements VideoProcessor {
       throw new ValidationError('startFrame must be a non-negative integer');
     }
     if (typeof webp === 'string') {
-      this.assertDistinctPaths([webp], outputPath);
+      await this.assertDistinctPaths([webp], outputPath);
     }
     const tempDir = this.createTempDir();
 
