@@ -143,6 +143,12 @@ export interface ComposeOptions {
    * Output fps (optional, uses source fps if not specified)
    */
   fps?: number;
+
+  /**
+   * Add `-movflags +faststart` to mp4/m4v/mov output. Set `false` to opt out.
+   * @default true
+   */
+  faststart?: boolean;
 }
 
 /**
@@ -336,6 +342,18 @@ export interface LowerThirdConfig {
 }
 
 /**
+ * Options shared by operations that write a container file
+ */
+export interface OutputOptions {
+  /**
+   * Add `-movflags +faststart` (moov atom before mdat) to mp4/m4v/mov output.
+   * Set `false` to opt out.
+   * @default true
+   */
+  faststart?: boolean;
+}
+
+/**
  * Supported video output formats
  */
 export type VideoFormat = 'mp4' | 'webm' | 'mov' | 'avi' | 'mkv';
@@ -378,6 +396,67 @@ export interface VideoCodecOptions {
    * @default 'yuv420p'
    */
   pixelFormat?: string;
+
+  /**
+   * H.264/H.265 profile (`-profile:v`)
+   */
+  profile?: 'baseline' | 'main' | 'high';
+
+  /**
+   * Codec level, e.g. '4.0' (`-level:v`)
+   */
+  level?: string;
+
+  /**
+   * GOP size in frames (`-g`)
+   */
+  gopSize?: number;
+
+  /**
+   * Minimum keyframe interval in frames (`-keyint_min`)
+   */
+  keyintMin?: number;
+
+  /**
+   * Scene-cut threshold (`-sc_threshold`); 0 disables scene-cut keyframes
+   */
+  scThreshold?: number;
+
+  /**
+   * VBV maximum bitrate, e.g. '5M' (`-maxrate`); use with `bufsize`
+   */
+  maxrate?: string;
+
+  /**
+   * VBV buffer size, e.g. '10M' (`-bufsize`)
+   */
+  bufsize?: string;
+
+  /**
+   * Scaler flags for `width`/`height` scaling, e.g. 'lanczos'
+   * (`scale=...:flags=`). Used by `transcode`.
+   */
+  scaleFlags?: string;
+
+  /**
+   * Color primaries VUI tag, e.g. 'bt709' (`-color_primaries`)
+   */
+  colorPrimaries?: string;
+
+  /**
+   * Transfer characteristics VUI tag, e.g. 'bt709' (`-color_trc`)
+   */
+  colorTrc?: string;
+
+  /**
+   * Matrix coefficients VUI tag, e.g. 'bt709' (`-colorspace`)
+   */
+  colorspace?: string;
+
+  /**
+   * Color range VUI tag: 'tv' (limited) or 'pc' (full) (`-color_range`)
+   */
+  colorRange?: 'tv' | 'pc';
 }
 
 /**
@@ -451,6 +530,12 @@ export interface TranscodeOptions {
    * End time for trimming (seconds)
    */
   endTime?: number;
+
+  /**
+   * Add `-movflags +faststart` to mp4/m4v/mov output. Set `false` to opt out.
+   * @default true
+   */
+  faststart?: boolean;
 }
 
 /**
@@ -501,7 +586,11 @@ export interface VideoProcessor {
   /**
    * Add overlays to a video
    */
-  addOverlay(video: Buffer | string, overlay: OverlayConfig): Promise<Buffer>;
+  addOverlay(
+    video: Buffer | string,
+    overlay: OverlayConfig,
+    options?: OutputOptions,
+  ): Promise<Buffer>;
 
   /**
    * Add a lower-third overlay
@@ -509,6 +598,7 @@ export interface VideoProcessor {
   addLowerThird(
     video: Buffer | string,
     config: LowerThirdConfig,
+    options?: OutputOptions,
   ): Promise<Buffer>;
 
   /**
@@ -524,7 +614,10 @@ export interface VideoProcessor {
   /**
    * Concatenate multiple videos
    */
-  concatenate(videos: Array<Buffer | string>): Promise<Buffer>;
+  concatenate(
+    videos: Array<Buffer | string>,
+    options?: OutputOptions,
+  ): Promise<Buffer>;
 
   /**
    * Mix audio into video
@@ -545,6 +638,54 @@ export interface VideoProcessor {
     webp: Buffer,
     options?: WebpConvertOptions,
   ): Promise<Buffer>;
+
+  /**
+   * Transcode a video file to `outputPath` without loading it into memory.
+   * Resolves to `outputPath`.
+   */
+  transcodeFile?(
+    inputPath: string,
+    outputPath: string,
+    options: TranscodeOptions,
+  ): Promise<string>;
+
+  /**
+   * Add an overlay to a video file, writing to `outputPath`.
+   */
+  addOverlayFile?(
+    inputPath: string,
+    overlay: OverlayConfig,
+    outputPath: string,
+    options?: OutputOptions,
+  ): Promise<string>;
+
+  /**
+   * Mix audio into a video file, writing to `outputPath`.
+   */
+  mixAudioFile?(
+    videoPath: string,
+    audioPath: string,
+    outputPath: string,
+    options?: AudioMixOptions,
+  ): Promise<string>;
+
+  /**
+   * Concatenate video files (stream copy) into `outputPath`.
+   */
+  concatenateFiles?(
+    inputPaths: string[],
+    outputPath: string,
+    options?: OutputOptions,
+  ): Promise<string>;
+
+  /**
+   * Convert an animated WEBP (buffer or path) to an MP4 file at `outputPath`.
+   */
+  convertAnimatedWebpToMp4File?(
+    webp: Buffer | string,
+    outputPath: string,
+    options?: WebpConvertOptions,
+  ): Promise<string>;
 }
 
 /**
@@ -561,6 +702,18 @@ export interface WebpConvertOptions {
    * Video codec options for the output
    */
   video?: VideoCodecOptions;
+
+  /**
+   * Drop this many leading frames of the animation before encoding
+   * @default 0
+   */
+  startFrame?: number;
+
+  /**
+   * Add `-movflags +faststart` to the MP4. Set `false` to opt out.
+   * @default true
+   */
+  faststart?: boolean;
 }
 
 /**
@@ -600,4 +753,20 @@ export interface AudioMixOptions {
    * Fade out duration (seconds)
    */
   fadeOut?: number;
+
+  /**
+   * Output sample rate (`-ar`)
+   */
+  sampleRate?: number;
+
+  /**
+   * Output channel count (`-ac`)
+   */
+  channels?: number;
+
+  /**
+   * Add `-movflags +faststart` to mp4/m4v/mov output. Set `false` to opt out.
+   * @default true
+   */
+  faststart?: boolean;
 }

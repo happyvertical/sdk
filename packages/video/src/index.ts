@@ -105,6 +105,7 @@ export type {
   ComposeOptions,
   ExtractFrameOptions,
   LowerThirdConfig,
+  OutputOptions,
   OverlayConfig,
   OverlayPosition,
   TextOverlayOptions,

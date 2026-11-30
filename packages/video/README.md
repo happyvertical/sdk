@@ -252,6 +252,62 @@ async addOverlay(
 ): Promise<Buffer>
 ```
 
+##### File-path methods
+
+Each Buffer method has a file-path counterpart that reads the input path(s)
+directly and writes to `outputPath` without loading the video into memory.
+They resolve to `outputPath` and throw if `outputPath` is (or aliases) an
+input. FFmpeg writes a sibling temp file that is renamed over `outputPath` on
+success, so a failed run leaves any existing output untouched.
+
+```typescript
+transcodeFile(inputPath, outputPath, options: TranscodeOptions): Promise<string>
+mixAudioFile(videoPath, audioPath, outputPath, options?: AudioMixOptions): Promise<string>
+addOverlayFile(inputPath, overlay, outputPath, options?: OutputOptions): Promise<string>
+concatenateFiles(inputPaths, outputPath, options?: OutputOptions): Promise<string>
+convertAnimatedWebpToMp4File(webp: Buffer | string, outputPath, options?: WebpConvertOptions): Promise<string>
+```
+
+`WebpConvertOptions.startFrame` drops that many leading frames of the animation
+before encoding.
+
+##### MP4 faststart (default)
+
+`transcode`, `mixAudio`, `addOverlay`, `addLowerThird`, `concatenate`,
+`compose`, `convertWebpToMp4` and the file-path methods add
+`-movflags +faststart` (moov atom before mdat, for progressive/range-request
+playback) when the output is mp4, m4v or mov. Pass `faststart: false` to opt
+out.
+
+##### Extended video and audio options
+
+`VideoCodecOptions` also accepts `profile` (`baseline | main | high`), `level`,
+`gopSize`, `keyintMin`, `scThreshold`, `maxrate`, `bufsize`, `scaleFlags`
+(applied to `width`/`height` scaling in `transcode`), and VUI color tags
+`colorPrimaries`, `colorTrc`, `colorspace`, `colorRange` (`tv | pc`). Color
+tags are also applied to frames with `setparams` so they reach the stream.
+`AudioMixOptions` accepts `sampleRate` and `channels` (`-ar` / `-ac`).
+
+```typescript
+await processor.transcodeFile('in.mov', 'out.mp4', {
+  format: 'mp4',
+  video: {
+    codec: 'h264',
+    profile: 'high',
+    level: '4.0',
+    gopSize: 48,
+    scThreshold: 0,
+    maxrate: '8M',
+    bufsize: '16M',
+    colorPrimaries: 'bt709',
+    colorTrc: 'bt709',
+    colorspace: 'bt709',
+    colorRange: 'tv',
+  },
+  audio: { codec: 'aac', sampleRate: 48000, channels: 2 },
+});
+```
+
 ### Types
 
 ```typescript
@@ -416,14 +472,12 @@ async function generateThumbnails(videos: string[], timestamps: number[] = [2.0]
 ### Memory Management
 
 ```typescript
-// For large videos, use file paths instead of buffers
-const output = await processor.transcode('/path/to/large-video.mp4', {
-  format: 'mp4',
-  // ...options
-});
-
-// Write output to file instead of keeping in memory
-fs.writeFileSync('/path/to/output.mp4', output);
+// For large videos, use the file-path methods: nothing is read into memory
+await processor.transcodeFile(
+  '/path/to/large-video.mp4',
+  '/path/to/output.mp4',
+  { format: 'mp4' },
+);
 ```
 
 ### Quality vs Size Trade-offs

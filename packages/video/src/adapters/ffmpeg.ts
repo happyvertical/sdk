@@ -6,9 +6,9 @@
 
 import { execFile } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 import { createLogger, type Logger } from '@happyvertical/logger';
@@ -21,6 +21,7 @@ import type {
   ComposeOptions,
   ExtractFrameOptions,
   LowerThirdConfig,
+  OutputOptions,
   OverlayConfig,
   TranscodeOptions,
   VideoCodecOptions,
@@ -31,6 +32,12 @@ import type {
 } from '../types.js';
 
 const execFileAsync = promisify(execFile);
+
+/** Containers whose `moov` atom is relocated by `-movflags +faststart` */
+const FASTSTART_CONTAINERS = new Set(['mp4', 'm4v', 'mov']);
+
+/** FFmpeg muxer names where they differ from the container extension */
+const FORMAT_MUXERS: Record<string, string> = { mkv: 'matroska' };
 
 /**
  * FFmpeg-based video processor
@@ -259,62 +266,192 @@ export class FFmpegProcessor implements VideoProcessor {
   }
 
   /**
+   * Whether `-movflags +faststart` applies to an output.
+   *
+   * On by default for mp4/m4v/mov containers (by explicit format or output
+   * extension); `faststart: false` opts out.
+   */
+  private shouldFaststart(
+    outputPath: string,
+    faststart: boolean | undefined,
+    format?: string,
+  ): boolean {
+    if (faststart === false) return false;
+    const container = (format ?? extname(outputPath).slice(1)).toLowerCase();
+    return FASTSTART_CONTAINERS.has(container);
+  }
+
+  private faststartArgs(
+    outputPath: string,
+    faststart: boolean | undefined,
+    format?: string,
+  ): string[] {
+    return this.shouldFaststart(outputPath, faststart, format)
+      ? ['-movflags', '+faststart']
+      : [];
+  }
+
+  /**
+   * Refuse to write an output over one of its inputs, including through
+   * symlinks, hard links or case-insensitive path aliases.
+   */
+  private async assertDistinctPaths(
+    inputs: string[],
+    outputPath: string,
+  ): Promise<void> {
+    const out = resolve(outputPath);
+    const outStat = await stat(out).catch(() => null);
+    for (const input of inputs) {
+      let same = resolve(input) === out;
+      if (!same && outStat) {
+        const inStat = await stat(input).catch(() => null);
+        same =
+          !!inStat && inStat.dev === outStat.dev && inStat.ino === outStat.ino;
+      }
+      if (same) {
+        throw new ValidationError('outputPath must differ from the input path');
+      }
+    }
+  }
+
+  /**
+   * Run FFmpeg writing to `outputPath`.
+   *
+   * FFmpeg writes a sibling temp file that replaces `outputPath` only on
+   * success, so a failed run never leaves a partial file or destroys an
+   * existing one.
+   */
+  private async runFFmpegToFile(
+    args: string[],
+    outputPath: string,
+  ): Promise<string> {
+    const partialPath = join(
+      dirname(outputPath),
+      `.${basename(outputPath)}.${crypto.randomUUID()}.partial${extname(outputPath)}`,
+    );
+    try {
+      await this.runFFmpeg([...args, partialPath]);
+      await rename(partialPath, outputPath);
+    } catch (error) {
+      await rm(partialPath, { force: true });
+      throw error;
+    }
+    return outputPath;
+  }
+
+  /**
+   * Run a file-path operation into a temp file and return it as a Buffer.
+   */
+  private async toBuffer(
+    ext: string,
+    run: (outputPath: string, tempDir: string) => Promise<unknown>,
+  ): Promise<Buffer> {
+    const tempDir = this.createTempDir();
+    try {
+      const outputPath = join(tempDir, `output.${ext}`);
+      await run(outputPath, tempDir);
+      return await readFile(outputPath);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  }
+
+  /**
    * Transcode video to different format/codec
    */
   async transcode(
     video: Buffer | string,
     options: TranscodeOptions,
   ): Promise<Buffer> {
-    const tempDir = this.createTempDir();
-
-    try {
+    return this.toBuffer(options.format, async (outputPath, tempDir) => {
       const inputPath = await this.getInputPath(video, 'mp4', tempDir);
-      const outputPath = join(tempDir, `output.${options.format}`);
+      await this.transcodeFile(inputPath, outputPath, options);
+    });
+  }
 
-      const args = ['-y', '-i', inputPath];
+  /**
+   * Transcode a video file to `outputPath` without loading it into memory.
+   *
+   * @returns `outputPath`
+   */
+  async transcodeFile(
+    inputPath: string,
+    outputPath: string,
+    options: TranscodeOptions,
+  ): Promise<string> {
+    await this.assertDistinctPaths([inputPath], outputPath);
+    const args = ['-y', '-i', inputPath];
 
-      // Time trimming
-      if (options.startTime !== undefined) {
-        args.push('-ss', options.startTime.toFixed(3));
-      }
-      if (options.endTime !== undefined) {
-        args.push('-to', options.endTime.toFixed(3));
-      }
-
-      // Video codec
-      if (options.video) {
-        args.push(...this.getVideoCodecArgs(options.video));
-      }
-
-      // Audio codec
-      if (options.audio) {
-        args.push('-c:a', options.audio.codec);
-        if (options.audio.bitrate) args.push('-b:a', options.audio.bitrate);
-        if (options.audio.sampleRate)
-          args.push('-ar', options.audio.sampleRate.toString());
-        if (options.audio.channels)
-          args.push('-ac', options.audio.channels.toString());
-      }
-
-      // Scaling
-      if (options.width || options.height) {
-        const w = options.width ?? -1;
-        const h = options.height ?? -1;
-        args.push('-vf', `scale=${w}:${h}`);
-      }
-
-      // FPS
-      if (options.fps) {
-        args.push('-r', options.fps.toString());
-      }
-
-      args.push(outputPath);
-
-      await this.runFFmpeg(args);
-      return await readFile(outputPath);
-    } finally {
-      rmSync(tempDir, { recursive: true, force: true });
+    // Time trimming
+    if (options.startTime !== undefined) {
+      args.push('-ss', options.startTime.toFixed(3));
     }
+    if (options.endTime !== undefined) {
+      args.push('-to', options.endTime.toFixed(3));
+    }
+
+    // Video codec
+    if (options.video) {
+      args.push(...this.getVideoCodecArgs(options.video));
+    }
+
+    // Audio codec
+    if (options.audio) {
+      args.push('-c:a', options.audio.codec);
+      if (options.audio.bitrate) args.push('-b:a', options.audio.bitrate);
+      if (options.audio.sampleRate)
+        args.push('-ar', options.audio.sampleRate.toString());
+      if (options.audio.channels)
+        args.push('-ac', options.audio.channels.toString());
+    }
+
+    // Scaling and color tagging
+    args.push(
+      ...this.getVideoFilterArgs(options.video, options.width, options.height),
+    );
+
+    // FPS
+    if (options.fps) {
+      args.push('-r', options.fps.toString());
+    }
+
+    args.push(
+      '-f',
+      FORMAT_MUXERS[options.format] ?? options.format,
+      ...this.faststartArgs(outputPath, options.faststart, options.format),
+    );
+
+    return this.runFFmpegToFile(args, outputPath);
+  }
+
+  /**
+   * Build `-vf` args for scaling and color tagging.
+   *
+   * Color tags are also applied as frame properties with `setparams`: encoders
+   * such as libx264/libx265 take VUI color signaling from the frames, so the
+   * `-color_*` codec flags alone are not reliably written to the stream.
+   */
+  private getVideoFilterArgs(
+    video: VideoCodecOptions | undefined,
+    width?: number,
+    height?: number,
+  ): string[] {
+    const filters: string[] = [];
+
+    if (width || height) {
+      const flags = video?.scaleFlags ? `:flags=${video.scaleFlags}` : '';
+      filters.push(`scale=${width ?? -1}:${height ?? -1}${flags}`);
+    }
+
+    const tags: string[] = [];
+    if (video?.colorPrimaries)
+      tags.push(`color_primaries=${video.colorPrimaries}`);
+    if (video?.colorTrc) tags.push(`color_trc=${video.colorTrc}`);
+    if (video?.colorspace) tags.push(`colorspace=${video.colorspace}`);
+    if (video?.colorRange) tags.push(`range=${video.colorRange}`);
+    if (tags.length > 0) filters.push(`setparams=${tags.join(':')}`);
+
+    return filters.length > 0 ? ['-vf', filters.join(',')] : [];
   }
 
   /**
@@ -336,6 +473,14 @@ export class FFmpegProcessor implements VideoProcessor {
       args.push('-preset', options.preset);
     }
 
+    if (options.profile) {
+      args.push('-profile:v', options.profile);
+    }
+
+    if (options.level) {
+      args.push('-level:v', options.level);
+    }
+
     if (options.crf !== undefined) {
       args.push('-crf', options.crf.toString());
     }
@@ -344,10 +489,46 @@ export class FFmpegProcessor implements VideoProcessor {
       args.push('-b:v', options.bitrate);
     }
 
+    if (options.maxrate) {
+      args.push('-maxrate', options.maxrate);
+    }
+
+    if (options.bufsize) {
+      args.push('-bufsize', options.bufsize);
+    }
+
+    if (options.gopSize !== undefined) {
+      args.push('-g', options.gopSize.toString());
+    }
+
+    if (options.keyintMin !== undefined) {
+      args.push('-keyint_min', options.keyintMin.toString());
+    }
+
+    if (options.scThreshold !== undefined) {
+      args.push('-sc_threshold', options.scThreshold.toString());
+    }
+
     if (options.pixelFormat) {
       args.push('-pix_fmt', options.pixelFormat);
     } else {
       args.push('-pix_fmt', 'yuv420p'); // Default for compatibility
+    }
+
+    if (options.colorPrimaries) {
+      args.push('-color_primaries', options.colorPrimaries);
+    }
+
+    if (options.colorTrc) {
+      args.push('-color_trc', options.colorTrc);
+    }
+
+    if (options.colorspace) {
+      args.push('-colorspace', options.colorspace);
+    }
+
+    if (options.colorRange) {
+      args.push('-color_range', options.colorRange);
     }
 
     return args;
@@ -359,13 +540,30 @@ export class FFmpegProcessor implements VideoProcessor {
   async addOverlay(
     video: Buffer | string,
     overlay: OverlayConfig,
+    options: OutputOptions = {},
   ): Promise<Buffer> {
+    return this.toBuffer('mp4', async (outputPath, tempDir) => {
+      const inputPath = await this.getInputPath(video, 'mp4', tempDir);
+      await this.addOverlayFile(inputPath, overlay, outputPath, options);
+    });
+  }
+
+  /**
+   * Add an overlay to a video file, writing to `outputPath` without loading
+   * the video into memory.
+   *
+   * @returns `outputPath`
+   */
+  async addOverlayFile(
+    inputPath: string,
+    overlay: OverlayConfig,
+    outputPath: string,
+    options: OutputOptions = {},
+  ): Promise<string> {
     const tempDir = this.createTempDir();
 
     try {
-      const inputPath = await this.getInputPath(video, 'mp4', tempDir);
-      const outputPath = join(tempDir, 'output.mp4');
-
+      await this.assertDistinctPaths([inputPath], outputPath);
       let filterComplex = '';
       const inputs = ['-i', inputPath];
 
@@ -375,6 +573,7 @@ export class FFmpegProcessor implements VideoProcessor {
           'png',
           tempDir,
         );
+        await this.assertDistinctPaths([imagePath], outputPath);
         inputs.push('-i', imagePath);
 
         const pos = this.getOverlayPosition(overlay.position);
@@ -420,11 +619,10 @@ export class FFmpegProcessor implements VideoProcessor {
         filterComplex,
         '-c:a',
         'copy',
-        outputPath,
+        ...this.faststartArgs(outputPath, options.faststart),
       ];
 
-      await this.runFFmpeg(args);
-      return await readFile(outputPath);
+      return await this.runFFmpegToFile(args, outputPath);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -436,6 +634,7 @@ export class FFmpegProcessor implements VideoProcessor {
   async addLowerThird(
     video: Buffer | string,
     config: LowerThirdConfig,
+    options: OutputOptions = {},
   ): Promise<Buffer> {
     // Generate lower-third as image, then overlay
     const tempDir = this.createTempDir();
@@ -472,6 +671,7 @@ export class FFmpegProcessor implements VideoProcessor {
         filter,
         '-c:a',
         'copy',
+        ...this.faststartArgs(outputPath, options.faststart),
         outputPath,
       ];
 
@@ -486,41 +686,52 @@ export class FFmpegProcessor implements VideoProcessor {
    * Compose video with overlays and audio
    */
   async compose(options: ComposeOptions): Promise<Buffer> {
-    const tempDir = this.createTempDir();
-
-    try {
-      const inputPath = await this.getInputPath(
+    const format = options.outputFormat ?? 'mp4';
+    return this.toBuffer(format, async (outputPath, tempDir) => {
+      let currentVideo = await this.getInputPath(
         options.baseVideo,
         'mp4',
         tempDir,
       );
-      let currentVideo = inputPath;
+
+      // Intermediates skip faststart; only the final output needs it
+      const noFaststart = { faststart: false };
 
       // Apply overlays sequentially
       if (options.overlays) {
         for (const overlay of options.overlays) {
-          const result = await this.addOverlay(currentVideo, overlay);
           const tempOutput = join(
             tempDir,
             `overlay_${crypto.randomUUID()}.mp4`,
           );
-          await writeFile(tempOutput, result);
+          await this.addOverlayFile(
+            currentVideo,
+            overlay,
+            tempOutput,
+            noFaststart,
+          );
           currentVideo = tempOutput;
         }
       }
 
       // Mix audio if provided
       if (options.audio) {
-        const result = await this.mixAudio(currentVideo, options.audio);
+        const audioPath = await this.getInputPath(
+          options.audio,
+          'mp3',
+          tempDir,
+        );
         const tempOutput = join(tempDir, `audio_${crypto.randomUUID()}.mp4`);
-        await writeFile(tempOutput, result);
+        await this.mixAudioFile(
+          currentVideo,
+          audioPath,
+          tempOutput,
+          noFaststart,
+        );
         currentVideo = tempOutput;
       }
 
       // Final transcode to target format/quality
-      const format = options.outputFormat ?? 'mp4';
-      const outputPath = join(tempDir, `output.${format}`);
-
       const args = ['-y', '-i', currentVideo];
 
       // Scale if dimensions specified
@@ -540,36 +751,51 @@ export class FFmpegProcessor implements VideoProcessor {
       args.push('-crf', quality.toString());
       args.push('-preset', 'medium');
       args.push('-c:a', 'aac', '-b:a', '128k');
+      args.push(...this.faststartArgs(outputPath, options.faststart, format));
 
-      args.push(outputPath);
-
-      await this.runFFmpeg(args);
-      return await readFile(outputPath);
-    } finally {
-      rmSync(tempDir, { recursive: true, force: true });
-    }
+      await this.runFFmpegToFile(args, outputPath);
+    });
   }
 
   /**
    * Concatenate multiple videos
    */
-  async concatenate(videos: Array<Buffer | string>): Promise<Buffer> {
-    const tempDir = this.createTempDir();
-
-    try {
-      // Save all videos to temp and create concat file
+  async concatenate(
+    videos: Array<Buffer | string>,
+    options: OutputOptions = {},
+  ): Promise<Buffer> {
+    return this.toBuffer('mp4', async (outputPath, tempDir) => {
       const videoPaths: string[] = [];
-      for (let i = 0; i < videos.length; i++) {
-        const path = await this.getInputPath(videos[i], 'mp4', tempDir);
-        videoPaths.push(path);
+      for (const video of videos) {
+        videoPaths.push(await this.getInputPath(video, 'mp4', tempDir));
       }
+      await this.concatenateFiles(videoPaths, outputPath, options);
+    });
+  }
 
-      // Create concat list file
+  /**
+   * Concatenate video files (stream copy) into `outputPath` without loading
+   * them into memory.
+   *
+   * @returns `outputPath`
+   */
+  async concatenateFiles(
+    inputPaths: string[],
+    outputPath: string,
+    options: OutputOptions = {},
+  ): Promise<string> {
+    if (inputPaths.length === 0) {
+      throw new ValidationError('concatenateFiles requires at least one input');
+    }
+    await this.assertDistinctPaths(inputPaths, outputPath);
+
+    const tempDir = this.createTempDir();
+    try {
       const listPath = join(tempDir, 'concat.txt');
-      const listContent = videoPaths.map((p) => `file '${p}'`).join('\n');
+      const listContent = inputPaths
+        .map((p) => `file '${resolve(p).replace(/'/g, "'\\''")}'`)
+        .join('\n');
       writeFileSync(listPath, listContent);
-
-      const outputPath = join(tempDir, 'output.mp4');
 
       const args = [
         '-y',
@@ -581,11 +807,10 @@ export class FFmpegProcessor implements VideoProcessor {
         listPath,
         '-c',
         'copy',
-        outputPath,
+        ...this.faststartArgs(outputPath, options.faststart),
       ];
 
-      await this.runFFmpeg(args);
-      return await readFile(outputPath);
+      return await this.runFFmpegToFile(args, outputPath);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -599,57 +824,75 @@ export class FFmpegProcessor implements VideoProcessor {
     audio: Buffer | string,
     options: AudioMixOptions = {},
   ): Promise<Buffer> {
-    const tempDir = this.createTempDir();
-
-    try {
+    return this.toBuffer('mp4', async (outputPath, tempDir) => {
       const videoPath = await this.getInputPath(video, 'mp4', tempDir);
       const audioPath = await this.getInputPath(audio, 'mp3', tempDir);
-      const outputPath = join(tempDir, 'output.mp4');
+      await this.mixAudioFile(videoPath, audioPath, outputPath, options);
+    });
+  }
 
-      const mode = options.mode ?? 'replace';
-      const args = ['-y', '-i', videoPath, '-i', audioPath];
+  /**
+   * Mix audio into a video file, writing to `outputPath` without loading the
+   * video into memory.
+   *
+   * @returns `outputPath`
+   */
+  async mixAudioFile(
+    videoPath: string,
+    audioPath: string,
+    outputPath: string,
+    options: AudioMixOptions = {},
+  ): Promise<string> {
+    await this.assertDistinctPaths([videoPath, audioPath], outputPath);
 
-      if (mode === 'replace') {
-        // Replace audio entirely
-        args.push('-map', '0:v', '-map', '1:a');
+    const mode = options.mode ?? 'replace';
+    const args = ['-y', '-i', videoPath, '-i', audioPath];
 
-        // Apply volume
-        if (options.newVolume !== undefined && options.newVolume !== 1) {
-          args.push('-af', `volume=${options.newVolume}`);
-        }
+    if (mode === 'replace') {
+      // Replace audio entirely
+      args.push('-map', '0:v', '-map', '1:a');
 
-        // Apply fades
-        if (options.fadeIn || options.fadeOut) {
-          const fadeFilters: string[] = [];
-          if (options.fadeIn) {
-            fadeFilters.push(`afade=t=in:d=${options.fadeIn}`);
-          }
-          if (options.fadeOut) {
-            fadeFilters.push(`afade=t=out:d=${options.fadeOut}`);
-          }
-          args.push('-af', fadeFilters.join(','));
-        }
-      } else {
-        // Mix audio streams
-        const origVol = options.originalVolume ?? 0.5;
-        const newVol = options.newVolume ?? 1;
-        args.push(
-          '-filter_complex',
-          `[0:a]volume=${origVol}[a0];[1:a]volume=${newVol}[a1];[a0][a1]amix=inputs=2:duration=first[a]`,
-          '-map',
-          '0:v',
-          '-map',
-          '[a]',
-        );
+      // Apply volume
+      if (options.newVolume !== undefined && options.newVolume !== 1) {
+        args.push('-af', `volume=${options.newVolume}`);
       }
 
-      args.push('-c:v', 'copy', '-shortest', outputPath);
-
-      await this.runFFmpeg(args);
-      return await readFile(outputPath);
-    } finally {
-      rmSync(tempDir, { recursive: true, force: true });
+      // Apply fades
+      if (options.fadeIn || options.fadeOut) {
+        const fadeFilters: string[] = [];
+        if (options.fadeIn) {
+          fadeFilters.push(`afade=t=in:d=${options.fadeIn}`);
+        }
+        if (options.fadeOut) {
+          fadeFilters.push(`afade=t=out:d=${options.fadeOut}`);
+        }
+        args.push('-af', fadeFilters.join(','));
+      }
+    } else {
+      // Mix audio streams
+      const origVol = options.originalVolume ?? 0.5;
+      const newVol = options.newVolume ?? 1;
+      args.push(
+        '-filter_complex',
+        `[0:a]volume=${origVol}[a0];[1:a]volume=${newVol}[a1];[a0][a1]amix=inputs=2:duration=first[a]`,
+        '-map',
+        '0:v',
+        '-map',
+        '[a]',
+      );
     }
+
+    if (options.sampleRate) args.push('-ar', options.sampleRate.toString());
+    if (options.channels) args.push('-ac', options.channels.toString());
+
+    args.push(
+      '-c:v',
+      'copy',
+      '-shortest',
+      ...this.faststartArgs(outputPath, options.faststart),
+    );
+
+    return this.runFFmpegToFile(args, outputPath);
   }
 
   /**
@@ -662,7 +905,32 @@ export class FFmpegProcessor implements VideoProcessor {
     webp: Buffer,
     options: WebpConvertOptions = {},
   ): Promise<Buffer> {
+    return this.toBuffer('mp4', async (outputPath) => {
+      await this.convertAnimatedWebpToMp4File(webp, outputPath, options);
+    });
+  }
+
+  /**
+   * Convert an animated WEBP (buffer or file path) to an MP4 file at
+   * `outputPath` without reading the encoded video back into memory.
+   *
+   * Set `options.startFrame` to drop leading frames before encoding.
+   *
+   * @returns `outputPath`
+   */
+  async convertAnimatedWebpToMp4File(
+    webp: Buffer | string,
+    outputPath: string,
+    options: WebpConvertOptions = {},
+  ): Promise<string> {
     const fps = options.fps ?? 16;
+    const startFrame = options.startFrame ?? 0;
+    if (!Number.isInteger(startFrame) || startFrame < 0) {
+      throw new ValidationError('startFrame must be a non-negative integer');
+    }
+    if (typeof webp === 'string') {
+      await this.assertDistinctPaths([webp], outputPath);
+    }
     const tempDir = this.createTempDir();
 
     try {
@@ -674,25 +942,31 @@ export class FFmpegProcessor implements VideoProcessor {
       const pageHeight = metadata.pageHeight ?? metadata.height ?? 480;
       const frameCount = metadata.pages ?? 1;
 
+      if (startFrame >= frameCount) {
+        throw new ValidationError(
+          `startFrame ${startFrame} is out of range for ${frameCount} frame(s)`,
+        );
+      }
+
       this.logger.debug('Extracting WEBP frames', {
         frameCount,
+        startFrame,
         width: metadata.width,
         pageHeight,
       });
 
       // Extract each frame as PNG using sharp's page option
-      for (let i = 0; i < frameCount; i++) {
+      for (let i = startFrame; i < frameCount; i++) {
         const frame = await sharp(webp, { page: i, pages: 1 }).png().toBuffer();
 
         const framePath = join(
           tempDir,
-          `frame_${String(i + 1).padStart(4, '0')}.png`,
+          `frame_${String(i - startFrame + 1).padStart(4, '0')}.png`,
         );
         await writeFile(framePath, frame);
       }
 
       // Assemble frames into MP4 with ffmpeg
-      const outputPath = join(tempDir, 'output.mp4');
       const args = [
         '-y',
         '-framerate',
@@ -705,15 +979,21 @@ export class FFmpegProcessor implements VideoProcessor {
 
       // Video codec
       if (options.video) {
-        args.push(...this.getVideoCodecArgs(options.video));
+        args.push(
+          ...this.getVideoFilterArgs(options.video),
+          ...this.getVideoCodecArgs(options.video),
+        );
       } else {
         args.push('-c:v', 'libx264', '-pix_fmt', 'yuv420p');
       }
 
-      args.push(outputPath);
+      args.push(
+        '-f',
+        'mp4',
+        ...this.faststartArgs(outputPath, options.faststart, 'mp4'),
+      );
 
-      await this.runFFmpeg(args);
-      return await readFile(outputPath);
+      return await this.runFFmpegToFile(args, outputPath);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
