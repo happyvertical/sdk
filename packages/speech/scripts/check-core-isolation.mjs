@@ -64,4 +64,25 @@ if (!reachableModules(localEntry).some(referencesPeer)) {
   process.exit(1);
 }
 
+// The pure subpaths must stay free of Node built-ins so they run in browsers.
+for (const name of ['captions', 'pcm']) {
+  const entry = resolve(distDir, `${name}.js`);
+  if (!existsSync(entry)) {
+    console.error(`check-core-isolation: missing dist/${name}.js`);
+    process.exit(1);
+  }
+  const nodeImports = reachableModules(entry).filter((file) =>
+    /(?:from\s*|import\s*\(?\s*)["'](?:node:|fs["'\/]|path["'\/]|crypto["'])/.test(
+      readFileSync(file, 'utf8'),
+    ),
+  );
+  if (nodeImports.length > 0) {
+    console.error(
+      `check-core-isolation: ${name} reaches Node built-ins through:\n` +
+        nodeImports.map((file) => `  dist/${relative(distDir, file)}`).join('\n'),
+    );
+    process.exit(1);
+  }
+}
+
 console.log(`check-core-isolation: core entry does not reference ${PEER}`);
