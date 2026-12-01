@@ -288,12 +288,19 @@ function timestamp(seconds: number, separator: ',' | '.'): string {
   return `${pad(h, 2)}:${pad(m, 2)}:${pad(s, 2)}${separator}${pad(ms, 3)}`;
 }
 
-/** Escapes `-->` and drops blank lines, which would end the cue early. */
-function cueBody(cue: CaptionCue): string {
+function escapeLine(line: string, markup: boolean): string {
+  const safe = markup
+    ? line.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    : line;
+  return safe.replace(/-->/g, '--&gt;');
+}
+
+/** Escapes `-->` (and, for WebVTT, `&` and `<`) and drops blank lines, which would end the cue early. */
+function cueBody(cue: CaptionCue, markup: boolean): string {
   const source = cue.lines.length > 0 ? cue.lines : cue.text.split(/\r?\n/u);
   return source
     .flatMap((line) => line.split(/\r?\n/u))
-    .map((line) => line.replace(/-->/g, '--&gt;').trim())
+    .map((line) => escapeLine(line, markup).trim())
     .filter((line) => line !== '')
     .join('\n');
 }
@@ -302,11 +309,12 @@ function formatCues(
   cues: readonly CaptionCue[],
   separator: ',' | '.',
   numbered: boolean,
+  markup: boolean,
 ): string {
   return cues
     .map((cue, index) => {
       const range = `${timestamp(cue.startSeconds, separator)} --> ${timestamp(cue.endSeconds, separator)}`;
-      return `${numbered ? `${index + 1}\n` : ''}${range}\n${cueBody(cue)}\n`;
+      return `${numbered ? `${index + 1}\n` : ''}${range}\n${cueBody(cue, markup)}\n`;
     })
     .join('\n');
 }
@@ -316,13 +324,14 @@ function formatCues(
  * line. `-->` in text becomes `--&gt;`; blank lines inside a cue are dropped.
  */
 export function formatSrt(cues: readonly CaptionCue[]): string {
-  return formatCues(cues, ',', true);
+  return formatCues(cues, ',', true, false);
 }
 
 /**
  * WebVTT: `WEBVTT` header, `HH:MM:SS.mmm` times. Text is escaped as in
- * {@link formatSrt}.
+ * {@link formatSrt}, and `&` and `<` become `&amp;` and `&lt;` per the
+ * WebVTT cue-text rules (SRT text is left as is).
  */
 export function formatWebVtt(cues: readonly CaptionCue[]): string {
-  return `WEBVTT\n\n${formatCues(cues, '.', false)}`;
+  return `WEBVTT\n\n${formatCues(cues, '.', false, true)}`;
 }

@@ -281,6 +281,12 @@ describe('formatSrt and formatWebVtt', () => {
     expect(multiline).toBe('1\n00:00:00,000 --> 00:00:01,000\nx\ny\n');
   });
 
+  it('escapes & and < in WebVTT only, without double-escaping -->', () => {
+    const c = cue(0, 1, 'R&D <b>x</b> a --> b');
+    expect(formatWebVtt([c])).toContain('R&amp;D &lt;b>x&lt;/b> a --&gt; b\n');
+    expect(formatSrt([c])).toContain('R&D <b>x</b> a --&gt; b\n');
+  });
+
   it('handles no cues', () => {
     expect(formatSrt([])).toBe('');
     expect(formatWebVtt([])).toBe('WEBVTT\n\n');
