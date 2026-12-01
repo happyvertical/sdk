@@ -480,6 +480,19 @@ export class InMemoryCustodyLedger implements CustodyLedger {
   }
 
   async appendEvent(event: CustodyEvent): Promise<void> {
+    if (
+      event.type === 'rollback-pending' &&
+      event.reason === 'finalization compensation' &&
+      this.#events.some(
+        (item) => item.type === 'issued' && item.receiptId === event.receiptId,
+      )
+    ) {
+      throw new CustodyError(
+        'CUSTODY_FINALIZATION_ALREADY_COMMITTED',
+        'record',
+        'Committed issuance cannot start finalization compensation',
+      );
+    }
     if (!this.#assertEventIdentity(event)) {
       this.#events.push(structuredClone(event));
     }
@@ -551,7 +564,9 @@ export class InMemoryCustodyLedger implements CustodyLedger {
       this.#events.some(
         (item) =>
           item.receiptId === receiptId &&
-          ['revoked', 'expired', 'replaced'].includes(item.type),
+          (['revoked', 'expired', 'replaced'].includes(item.type) ||
+            (item.type === 'rollback-pending' &&
+              item.reason === 'finalization compensation')),
       )
     ) {
       throw new CustodyError(
@@ -996,10 +1011,23 @@ export class CredentialCustody {
         const requiresSink = request.mode === 'durable';
         try {
           if (receiptRecorded && preparedReceipt) {
-            await this.#reconcileFinalization(
+            const outcome = await this.#reconcileFinalization(
               preparedReceipt,
               `rollback after ${stage}`,
             );
+            if (outcome === 'issued') {
+              throw new CustodyError(
+                'CUSTODY_COMMITTED_WITHOUT_LEASE',
+                'record',
+                'Credential issuance committed; recover by its receipt instead of reissuing',
+                {
+                  details: {
+                    receiptId: preparedReceipt.receiptId,
+                    credentialId: preparedReceipt.credentialId,
+                  },
+                },
+              );
+            }
           } else {
             await this.#rollback(
               issued.credentialId,
@@ -1009,6 +1037,16 @@ export class CredentialCustody {
             );
           }
         } catch (rollbackCause) {
+          if (
+            receiptRecorded &&
+            preparedReceipt &&
+            rollbackCause instanceof CustodyError &&
+            (rollbackCause.code === 'CUSTODY_COMMITTED_WITHOUT_LEASE' ||
+              (rollbackCause.code === 'CUSTODY_ROLLBACK_FAILED' &&
+                rollbackCause.details?.recoveryId))
+          ) {
+            throw rollbackCause;
+          }
           if (
             receiptRecorded &&
             preparedReceipt &&
@@ -1762,7 +1800,9 @@ export class CredentialCustody {
         events.some(
           (event) =>
             event.receiptId === receipt.receiptId &&
-            ['revoked', 'expired', 'replaced'].includes(event.type),
+            (['revoked', 'expired', 'replaced'].includes(event.type) ||
+              (event.type === 'rollback-pending' &&
+                event.reason === 'finalization compensation')),
         )
       )
         return 'terminal';
@@ -1853,8 +1893,62 @@ export class CredentialCustody {
     } catch (cause) {
       throw pending(cause);
     }
-    // Only a positive, recognized noncommitted status permits compensation.
-    await this.#abortAndRevoke(receipt, reason);
+    // Persist the irreversible decision before abort/revoke/sink effects. A lost
+    // reply or crash must never turn partially revoked custody back into issuance.
+    const recoveryId = randomUUID();
+    const intent: CustodyEvent = {
+      ...this.#event(
+        'rollback-pending',
+        receipt.receiptId,
+        receipt.sink?.reference,
+        'finalization compensation',
+      ),
+      eventId: recoveryId,
+      recoveryId,
+      credentialId: receipt.credentialId,
+      requiresSink: receipt.mode === 'durable',
+      finalizationReceipt: structuredClone(receipt),
+    };
+    try {
+      await this.#ledger.appendEvent(intent);
+    } catch (cause) {
+      const events = await this.#ledger.listEvents();
+      if (
+        !events.some(
+          (event) =>
+            event.eventId === intent.eventId && sameCustodyEvent(event, intent),
+        )
+      ) {
+        const recorded = await resumeRecorded();
+        if (recorded) return recorded;
+        throw pending(cause);
+      }
+    }
+    try {
+      await this.#abortAndRevoke(receipt, reason);
+      await this.#completeRollback(
+        recoveryId,
+        receipt.credentialId,
+        receipt.sink?.reference,
+      );
+    } catch (cause) {
+      this.#scheduleRollback(
+        recoveryId,
+        receipt.credentialId,
+        receipt.sink,
+        'revoke',
+        receipt.mode === 'durable',
+        receipt,
+        true,
+        false,
+      );
+      throw new CustodyError(
+        'CUSTODY_ROLLBACK_FAILED',
+        'revoke',
+        'Finalization compensation is pending retry',
+        { cause, details: { recoveryId } },
+      );
+    }
     return 'terminal';
   }
 

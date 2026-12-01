@@ -317,7 +317,13 @@ is durable under current authority. A provider must throw on transient transport
 consumer, or custody failures rather than report a noncommitted status. Explicit
 `missing`, `prepared`, or `aborted` permits existing exact compensation. Recovery
 recognizes already persisted issuance and retirement identities after lost replies;
-it never creates another identity to replace an acknowledged-lost commit. Terminal
+it never creates another identity to replace an acknowledged-lost commit. If immediate reconciliation proves commitment but no lease can be returned,
+issuance rejects with `CUSTODY_COMMITTED_WITHOUT_LEASE`; its `details.receiptId`
+and `details.credentialId` identify the live result. Recover or inspect that exact
+receipt instead of blindly repeating issue/rotation. Once positive noncommitted
+status authorizes compensation, a distinct durable rollback intent is recorded
+before destructive effects and is retried revoke-only, even if remote status
+later changes. Legacy ambiguous issuance rollback entries still reconcile status. Terminal
 receipts cannot acquire a new issuance commit; exact replay of an original commit
 remains valid. Intentional child-process security cleanup remains revoke-only.
 Fresh pending transactions are protected from concurrent

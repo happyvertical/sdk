@@ -502,7 +502,7 @@ describe('credential custody', () => {
     expect(issuer.revoked).toHaveLength(1);
     expect(sink.values.size).toBe(0);
     expect(await ledger.listReceipts()).toHaveLength(1);
-    expect((await ledger.listEvents()).at(-1)?.type).toBe('revoked');
+    expect((await ledger.listEvents()).at(-1)?.type).toBe('rollback-complete');
     expect(calls).toEqual(['prepare', 'abort']);
   });
 
@@ -540,7 +540,7 @@ describe('credential custody', () => {
     expect(issuer.revoked).toHaveLength(1);
     expect(sink.values.size).toBe(0);
     expect(await ledger.listReceipts()).toHaveLength(1);
-    expect((await ledger.listEvents()).at(-1)?.type).toBe('revoked');
+    expect((await ledger.listEvents()).at(-1)?.type).toBe('rollback-complete');
     expect(calls).toEqual(['prepare', 'abort']);
   });
 
@@ -581,7 +581,7 @@ describe('credential custody', () => {
     expect(calls).toEqual(['prepare', 'commit', 'abort']);
     expect(issuer.revoked).toHaveLength(1);
     expect(sink.values.size).toBe(0);
-    expect((await ledger.listEvents()).at(-1)?.type).toBe('revoked');
+    expect((await ledger.listEvents()).at(-1)?.type).toBe('rollback-complete');
   });
 
   it('requires a sink for durable issuance before invoking the issuer', async () => {
@@ -843,7 +843,10 @@ describe('credential custody', () => {
         subject: 'service-account-1',
         attribution: ATTRIBUTION,
       }),
-    ).rejects.toBeInstanceOf(CustodyError);
+    ).rejects.toMatchObject({
+      code: 'CUSTODY_COMMITTED_WITHOUT_LEASE',
+      details: { credentialId: 'credential-2' },
+    });
     const before = await durable.listEvents();
     expect(before.filter((event) => event.type === 'issued')).toHaveLength(2);
     expect(
@@ -1142,7 +1145,9 @@ describe('credential custody', () => {
     expect(sink.values.size).toBe(0);
     expect((await ledger.listEvents()).map((event) => event.type)).toEqual([
       'finalization-pending',
+      'rollback-pending',
       'revoked',
+      'rollback-complete',
     ]);
   });
 
@@ -1196,6 +1201,154 @@ describe('credential custody', () => {
     expect(
       (await ledger.listEvents()).some((event) => event.type === 'issued'),
     ).toBe(false);
+  });
+
+  it('never forwards partially compensated replacement even when remote status later commits', async () => {
+    vi.useFakeTimers();
+    const first = await custody.issue({
+      mode: 'durable',
+      subject: 'service-account-1',
+      attribution: ATTRIBUTION,
+    });
+    let remoteCommitted = false;
+    let failAbort = true;
+    const status = vi.fn(async () =>
+      remoteCommitted ? ('committed' as const) : ('prepared' as const),
+    );
+    const abort = vi.fn(async () => {
+      if (failAbort) throw new Error('synthetic abort reply unavailable');
+    });
+    const owner = new CredentialCustody({
+      issuer,
+      verifier,
+      sink,
+      ledger,
+      attestor: TEST_ATTESTOR,
+      ephemeralRevokeRetryMs: 1,
+      finalizer: {
+        ...TEST_FINALIZER,
+        abort,
+        status,
+        async commit() {
+          throw new Error('synthetic commit in flight');
+        },
+      },
+    });
+    sink.removeFailure = new Error('synthetic sink cleanup unavailable');
+    await expect(
+      owner.rotate(first.receipt.receiptId, {
+        subject: 'service-account-1',
+        attribution: ATTRIBUTION,
+      }),
+    ).rejects.toMatchObject({ code: 'CUSTODY_ROLLBACK_FAILED' });
+    const before = await ledger.listEvents();
+    expect(
+      before.some((event) => event.reason === 'finalization compensation'),
+    ).toBe(true);
+    expect(before.filter((event) => event.type === 'revoked')).toHaveLength(0);
+    remoteCommitted = true;
+    failAbort = false;
+    sink.removeFailure = undefined;
+    await vi.advanceTimersByTimeAsync(1);
+    await owner.recoverPendingRollbacks();
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(
+      (await ledger.listEvents()).filter((event) => event.type === 'issued'),
+    ).toHaveLength(1);
+    expect(
+      (await ledger.listEvents()).filter(
+        (event) => event.type === 'retirement-pending',
+      ),
+    ).toHaveLength(0);
+    expect(
+      issuer.revoked.every((entry) => entry.credentialId === 'credential-2'),
+    ).toBe(true);
+  });
+
+  it('reports exact committed receipt identity when commit reply is lost', async () => {
+    const owner = new CredentialCustody({
+      issuer,
+      verifier,
+      sink,
+      ledger,
+      attestor: TEST_ATTESTOR,
+      finalizer: {
+        ...TEST_FINALIZER,
+        async commit() {
+          throw new Error('synthetic reply loss');
+        },
+      },
+    });
+    const error = await owner
+      .issue({
+        mode: 'durable',
+        subject: 'service-account-1',
+        attribution: ATTRIBUTION,
+      })
+      .catch((cause) => cause);
+    const receipt = (await ledger.listReceipts())[0];
+    expect(error).toMatchObject({
+      code: 'CUSTODY_COMMITTED_WITHOUT_LEASE',
+      details: {
+        receiptId: receipt.receiptId,
+        credentialId: receipt.credentialId,
+      },
+    });
+    expect((await ledger.listEvents()).map((event) => event.type)).toEqual([
+      'finalization-pending',
+      'issued',
+    ]);
+    expect(issuer.revoked).toEqual([]);
+    expect(sink.values.size).toBe(1);
+  });
+
+  it('concurrent committed and prepared status cannot both issue and compensate', async () => {
+    const first = await custody.issue({
+      mode: 'durable',
+      subject: 'service-account-1',
+      attribution: ATTRIBUTION,
+    });
+    const durable = new InMemoryCustodyLedger();
+    await durable.recordIssuance(first.receipt, {
+      eventId: randomUUID(),
+      type: 'finalization-pending',
+      occurredAt: new Date().toISOString(),
+      receiptId: first.receipt.receiptId,
+    });
+    let arrived = 0;
+    let release: () => void = () => {};
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const owner = (status: 'prepared' | 'committed') =>
+      new CredentialCustody({
+        issuer,
+        verifier,
+        sink,
+        ledger: durable,
+        attestor: TEST_ATTESTOR,
+        finalizationTakeoverMs: 0,
+        finalizer: {
+          ...TEST_FINALIZER,
+          async status() {
+            if (++arrived === 2) release();
+            await barrier;
+            return status;
+          },
+        },
+      });
+    await Promise.allSettled([
+      owner('prepared').recoverPendingRollbacks(),
+      owner('committed').recoverPendingRollbacks(),
+    ]);
+    const events = await durable.listEvents();
+    const issued = events.filter((event) => event.type === 'issued');
+    const compensation = events.filter(
+      (event) => event.reason === 'finalization compensation',
+    );
+    expect(issued.length + compensation.length).toBe(1);
+    if (issued.length) expect(issuer.revoked).toEqual([]);
+    else expect(events.some((event) => event.type === 'issued')).toBe(false);
   });
 
   it('recovers a committed finalization-pending receipt after restart', async () => {

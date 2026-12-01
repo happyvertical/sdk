@@ -123,6 +123,44 @@ for (const kind of ['memory', 'database'] as const) {
       ]);
     });
 
+    it('serializes compensation decision versus first issuance commit', async () => {
+      const ledger = await setupLedger();
+      const r = receipt();
+      await ledger.recordIssuance(r, event('finalization-pending'));
+      const compensation: CustodyEvent = {
+        ...event('rollback-pending'),
+        recoveryId: 'compensation-1',
+        credentialId: r.credentialId,
+        finalizationReceipt: r,
+        reason: 'finalization compensation',
+      };
+      await ledger.appendEvent(compensation);
+      await expect(
+        ledger.commitIssuance(r.receiptId, event('issued')),
+      ).rejects.toMatchObject({ code: 'CUSTODY_RECEIPT_TERMINAL' });
+      expect(
+        (await ledger.listEvents()).some((item) => item.type === 'issued'),
+      ).toBe(false);
+    });
+
+    it('refuses to start compensation after issuance commit wins', async () => {
+      const ledger = await setupLedger();
+      const r = receipt();
+      await ledger.recordIssuance(r, event('finalization-pending'));
+      await ledger.commitIssuance(r.receiptId, event('issued'));
+      await expect(
+        ledger.appendEvent({
+          ...event('rollback-pending'),
+          recoveryId: 'compensation-1',
+          credentialId: r.credentialId,
+          finalizationReceipt: r,
+          reason: 'finalization compensation',
+        }),
+      ).rejects.toMatchObject({
+        code: 'CUSTODY_FINALIZATION_ALREADY_COMMITTED',
+      });
+    });
+
     it('rejects colliding prepared event IDs without adding a receipt', async () => {
       const ledger = await setupLedger();
       await ledger.appendEvent(event('orphan-detected', 'other', 'collision'));
@@ -710,5 +748,78 @@ describe('uncertain finalization durable restart', () => {
       'issued',
     ]);
     expect(revoked).toEqual([]);
+  });
+});
+
+describe('compensation decision restart safety', () => {
+  it('reopens durable compensation after partial issuer revocation and never forwards committed status', async () => {
+    const { path, ledger } = await setup();
+    const r = receipt('partial-revoke');
+    await ledger.recordIssuance(r, event('finalization-pending', r.receiptId));
+    await ledger.appendEvent({
+      ...event('rollback-pending', r.receiptId),
+      recoveryId: 'compensation-crash',
+      credentialId: r.credentialId,
+      finalizationReceipt: r,
+      reason: 'finalization compensation',
+    });
+    // Simulate crash after issuer revocation but before sink/finalizer cleanup/terminal event.
+    const revoked = new Set([r.credentialId]);
+    const db = await getDatabase({
+      type: 'sqlite',
+      url: path,
+      cache: false,
+      secureFile: { driver: 'node:sqlite', custody: 'trusted-parent' },
+    });
+    databases.push(db);
+    const reopened = new DatabaseCustodyLedger({ db });
+    await reopened.initialize();
+    let statuses = 0;
+    const restarted = new CredentialCustody({
+      ledger: reopened,
+      issuer: {
+        name: 'issuer',
+        async issue() {
+          throw new Error('unexpected issue');
+        },
+        async revoke(id) {
+          revoked.add(id);
+        },
+      },
+      verifier: {
+        name: 'verifier',
+        async verify() {
+          return { verified: true };
+        },
+      },
+      attestor: new Ed25519CustodyReceiptAttestor({
+        privateKey: generateKeyPairSync('ed25519').privateKey,
+        keyId: 'restart-key',
+      }),
+      finalizer: {
+        name: 'finalizer',
+        async prepare() {
+          return { prepared: true };
+        },
+        async commit() {},
+        async abort() {},
+        async status() {
+          statuses++;
+          return 'committed';
+        },
+      },
+    });
+    await restarted.recoverPendingRollbacks();
+    await restarted.recoverPendingRollbacks();
+    expect(statuses).toBe(0);
+    expect(revoked.has(r.credentialId)).toBe(true);
+    expect(
+      (await reopened.listEvents()).some((item) => item.type === 'issued'),
+    ).toBe(false);
+    expect(
+      (await reopened.listEvents()).filter(
+        (item) => item.type === 'rollback-complete',
+      ),
+    ).toHaveLength(1);
   });
 });
