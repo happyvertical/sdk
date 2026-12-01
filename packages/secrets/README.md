@@ -308,7 +308,19 @@ Only then does rotation retire the predecessor. Cleanup failure keeps the new
 credential active and is retried by `recoverPendingRollbacks()`. The finalizer's
 `status` resolves crash ambiguity; `abort` and issuer/sink cleanup run
 independently. Implement `prepare`, `commit`, `abort`, and `status` idempotently
-by `finalizationId`. Fresh pending transactions are protected from concurrent
+by `finalizationId`. A failed prepare/commit or lost ledger reply is reconciled
+against fresh authoritative status before compensation. If status is unavailable
+or unrecognized, issuance rejects with `CUSTODY_FINALIZATION_PENDING`, retains the
+exact receipt and sink version, and retries; it returns no credential lease.
+`committed` must mean the exact finalization, including required consumer delivery,
+is durable under current authority. A provider must throw on transient transport,
+consumer, or custody failures rather than report a noncommitted status. Explicit
+`missing`, `prepared`, or `aborted` permits existing exact compensation. Recovery
+recognizes already persisted issuance and retirement identities after lost replies;
+it never creates another identity to replace an acknowledged-lost commit. Terminal
+receipts cannot acquire a new issuance commit; exact replay of an original commit
+remains valid. Intentional child-process security cleanup remains revoke-only.
+Fresh pending transactions are protected from concurrent
 takeover for `finalizationTakeoverMs` (30 seconds by default); a one-shot
 recovery call schedules takeover automatically at that deadline.
 

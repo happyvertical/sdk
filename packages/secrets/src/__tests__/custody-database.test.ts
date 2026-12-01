@@ -92,6 +92,37 @@ for (const kind of ['memory', 'database'] as const) {
         ? new InMemoryCustodyLedger()
         : (await setup()).ledger;
     }
+    it.each([
+      'revoked',
+      'expired',
+      'replaced',
+    ] as const)('atomically excludes %s receipts from a first issuance commit', async (terminal) => {
+      const ledger = await setupLedger();
+      await ledger.recordIssuance(receipt(), event('finalization-pending'));
+      await ledger.appendEvent(event(terminal));
+      await expect(
+        ledger.commitIssuance('receipt-1', event('issued')),
+      ).rejects.toMatchObject({ code: 'CUSTODY_RECEIPT_TERMINAL' });
+      expect((await ledger.listEvents()).map((item) => item.type)).toEqual([
+        'finalization-pending',
+        terminal,
+      ]);
+    });
+
+    it('preserves exact original commit replay after a later terminal event', async () => {
+      const ledger = await setupLedger();
+      await ledger.recordIssuance(receipt(), event('finalization-pending'));
+      const issued = event('issued');
+      await ledger.commitIssuance('receipt-1', issued);
+      await ledger.appendEvent(event('revoked'));
+      await ledger.commitIssuance('receipt-1', issued);
+      expect((await ledger.listEvents()).map((item) => item.type)).toEqual([
+        'finalization-pending',
+        'issued',
+        'revoked',
+      ]);
+    });
+
     it('rejects colliding prepared event IDs without adding a receipt', async () => {
       const ledger = await setupLedger();
       await ledger.appendEvent(event('orphan-detected', 'other', 'collision'));
@@ -598,5 +629,86 @@ describe('DatabaseCustodyLedger durability', () => {
         requiresSink: 'yes',
       } as unknown as CustodyEvent),
     ).rejects.toThrow();
+  });
+});
+
+describe('uncertain finalization durable restart', () => {
+  it('reopens SQLite pending state and finishes committed issuance without compensation', async () => {
+    const { path, ledger } = await setup();
+    let unavailable = true;
+    const revoked: string[] = [];
+    const issuer = {
+      name: 'issuer',
+      async issue() {
+        return {
+          credentialId: 'credential-restart',
+          secret: SecretMaterial.fromString('synthetic-restart-material'),
+        };
+      },
+      async revoke(id: string) {
+        revoked.push(id);
+      },
+    };
+    const finalizer = {
+      name: 'finalizer',
+      async prepare() {
+        return { prepared: true };
+      },
+      async commit() {
+        throw new Error('synthetic committed reply lost');
+      },
+      async abort() {
+        throw new Error('unexpected compensation');
+      },
+      async status() {
+        if (unavailable) throw new Error('synthetic status503');
+        return 'committed' as const;
+      },
+    };
+    const attestor = new Ed25519CustodyReceiptAttestor({
+      privateKey: generateKeyPairSync('ed25519').privateKey,
+      keyId: 'restart-key',
+    });
+    const options = {
+      issuer,
+      verifier: {
+        name: 'verifier',
+        async verify() {
+          return { verified: true };
+        },
+      },
+      ledger,
+      finalizer,
+      attestor,
+      finalizationTakeoverMs: 0,
+    };
+    await expect(
+      new CredentialCustody(options).issue({
+        mode: 'ephemeral',
+        subject: 'operator',
+        attribution: { actor: 'operator', runtime: 'node', session: 'restart' },
+      }),
+    ).rejects.toMatchObject({ code: 'CUSTODY_FINALIZATION_PENDING' });
+    expect((await ledger.listEvents()).map((item) => item.type)).toEqual([
+      'finalization-pending',
+    ]);
+    const restartedDb = await getDatabase({
+      type: 'sqlite',
+      url: path,
+      cache: false,
+      secureFile: { driver: 'node:sqlite', custody: 'trusted-parent' },
+    });
+    databases.push(restartedDb);
+    const reopened = new DatabaseCustodyLedger({ db: restartedDb });
+    await reopened.initialize();
+    unavailable = false;
+    const restarted = new CredentialCustody({ ...options, ledger: reopened });
+    await restarted.recoverPendingRollbacks();
+    await restarted.recoverPendingRollbacks();
+    expect((await reopened.listEvents()).map((item) => item.type)).toEqual([
+      'finalization-pending',
+      'issued',
+    ]);
+    expect(revoked).toEqual([]);
   });
 });
