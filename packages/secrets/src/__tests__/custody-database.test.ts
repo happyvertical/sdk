@@ -823,3 +823,223 @@ describe('compensation decision restart safety', () => {
     ).toHaveLength(1);
   });
 });
+
+describe('pending durable custody orphan ownership', () => {
+  async function pendingFixture() {
+    const { ledger } = await setup();
+    let clock = Date.parse(now);
+    let phase: 'unknown' | 'committed' | 'aborted' = 'unknown';
+    let delivered = false;
+    let failRemoval = false;
+    const revoked: string[] = [];
+    const stored = new Map<string, string>();
+    const record = {
+      sinkName: 'pending-sink',
+      reference: 'pending-version',
+      version: '1',
+      storedAt: now,
+    };
+    const sink = {
+      name: record.sinkName,
+      async store(input: { credentialId: string; secret: SecretMaterial }) {
+        await input.secret.use((value) => {
+          stored.set(record.reference, value);
+        });
+        return { ...record };
+      },
+      async retrieve() {
+        return SecretMaterial.fromString(stored.get(record.reference)!);
+      },
+      async remove(input: { reference: string }) {
+        if (failRemoval) throw new Error('synthetic exact sink removal outage');
+        stored.delete(input.reference);
+      },
+      async removeByCredentialId() {
+        stored.delete(record.reference);
+      },
+      async inventory() {
+        return stored.has(record.reference)
+          ? [{ ...record, credentialId: 'pending-credential' }]
+          : [];
+      },
+    };
+    const owner = new CredentialCustody({
+      ledger,
+      sink,
+      now: () => new Date(clock),
+      finalizationTakeoverMs: 0,
+      ephemeralRevokeRetryMs: 60_000,
+      issuer: {
+        name: 'pending-issuer',
+        async issue() {
+          return {
+            credentialId: 'pending-credential',
+            secret: SecretMaterial.fromString('synthetic-delivered-material'),
+          };
+        },
+        async revoke(id) {
+          revoked.push(id);
+        },
+      },
+      verifier: {
+        name: 'pending-verifier',
+        async verify() {
+          return { verified: true };
+        },
+      },
+      attestor: new Ed25519CustodyReceiptAttestor({
+        privateKey: generateKeyPairSync('ed25519').privateKey,
+        keyId: 'orphan-test-key',
+      }),
+      finalizer: {
+        name: 'pending-finalizer',
+        async prepare() {
+          return { prepared: true };
+        },
+        async commit() {
+          delivered = true;
+          throw new Error('synthetic durable delivery reply lost');
+        },
+        async abort() {},
+        async status() {
+          if (phase === 'unknown') throw new Error('synthetic status503');
+          return phase;
+        },
+      },
+    });
+    await expect(
+      owner.issue({
+        mode: 'durable',
+        subject: 'operator',
+        attribution: {
+          actor: 'operator',
+          runtime: 'node',
+          session: 'orphan-recovery',
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'CUSTODY_FINALIZATION_PENDING' });
+    const receipt = (await ledger.listReceipts())[0];
+    return {
+      owner,
+      ledger,
+      stored,
+      record,
+      revoked,
+      receipt,
+      delivered: () => delivered,
+      age(ms: number) {
+        clock += ms;
+      },
+      resolve(next: 'committed' | 'aborted') {
+        phase = next;
+      },
+      failRemoval(value: boolean) {
+        failRemoval = value;
+      },
+    };
+  }
+
+  it.each([
+    0,
+    6 * 60_000,
+    24 * 60 * 60_000,
+  ])('keeps delivered pending SQLite custody owned at age %i', async (age) => {
+    const f = await pendingFixture();
+    f.age(age);
+    const report = await f.owner.reconcile();
+    await f.owner.recoverOrphans(report);
+    expect(f.delivered()).toBe(true);
+    expect(f.revoked).toEqual([]);
+    expect(f.stored.has(f.record.reference)).toBe(true);
+    expect(report.orphaned).toEqual([]);
+    expect(report.missing).toEqual([]);
+    const fabricated = {
+      ...report,
+      orphaned: [{ ...f.record, credentialId: f.receipt.credentialId }],
+    };
+    await Promise.allSettled([
+      f.owner.recoverPendingRollbacks(),
+      f.owner.recoverOrphans(fabricated),
+    ]);
+    expect(f.revoked).toEqual([]);
+    expect(f.stored.has(f.record.reference)).toBe(true);
+    expect((await f.ledger.listEvents()).map((event) => event.type)).toEqual([
+      'finalization-pending',
+    ]);
+    f.resolve('committed');
+    await f.owner.recoverPendingRollbacks();
+    expect((await f.ledger.listEvents()).map((event) => event.type)).toEqual([
+      'finalization-pending',
+      'issued',
+    ]);
+  });
+
+  it('routes positive aborted SQLite custody through durable compensation rather than orphan recovery', async () => {
+    const f = await pendingFixture();
+    f.age(24 * 60 * 60_000);
+    f.resolve('aborted');
+    await f.owner.recoverPendingRollbacks();
+    expect(f.revoked).toEqual([f.receipt.credentialId]);
+    expect(f.stored.size).toBe(0);
+    const events = await f.ledger.listEvents();
+    expect(
+      events.some((event) => event.reason === 'finalization compensation'),
+    ).toBe(true);
+    expect(events.some((event) => event.type === 'rollback-complete')).toBe(
+      true,
+    );
+    expect(events.some((event) => event.type === 'orphan-removed')).toBe(false);
+  });
+
+  it('leaves partial compensation sink cleanup to its durable exact intent', async () => {
+    const f = await pendingFixture();
+    f.age(24 * 60 * 60_000);
+    f.resolve('aborted');
+    f.failRemoval(true);
+    await expect(f.owner.recoverPendingRollbacks()).rejects.toBeInstanceOf(
+      Error,
+    );
+    expect(f.stored.has(f.record.reference)).toBe(true);
+    const revocations = f.revoked.length;
+    const report = await f.owner.reconcile();
+    expect(report.orphaned).toEqual([]);
+    await f.owner.recoverOrphans(report);
+    expect(f.revoked).toHaveLength(revocations);
+    expect(f.stored.has(f.record.reference)).toBe(true);
+    f.failRemoval(false);
+    await f.owner.recoverPendingRollbacks();
+    expect(f.stored.size).toBe(0);
+    expect(
+      (await f.ledger.listEvents()).some(
+        (event) => event.type === 'rollback-complete',
+      ),
+    ).toBe(true);
+  });
+
+  it('keeps missing-material diagnostics issued-only and does not protect a different pending sink tuple', async () => {
+    const f = await pendingFixture();
+    f.age(24 * 60 * 60_000);
+    f.record.version = 'different-version';
+    const mismatch = await f.owner.reconcile();
+    expect(mismatch.orphaned).toHaveLength(1);
+    expect(mismatch.missing).toEqual([]);
+    f.stored.clear();
+    expect((await f.owner.reconcile()).missing).toEqual([]);
+  });
+
+  it('permits exact terminal SQLite sink cleanup after positive terminal evidence', async () => {
+    const f = await pendingFixture();
+    f.age(24 * 60 * 60_000);
+    await f.ledger.appendEvent({
+      eventId: 'terminal-orphan-test',
+      type: 'revoked',
+      receiptId: f.receipt.receiptId,
+      occurredAt: now,
+    });
+    const report = await f.owner.reconcile();
+    expect(report.orphaned).toHaveLength(1);
+    await f.owner.recoverOrphans(report);
+    expect(f.revoked).toEqual([f.receipt.credentialId]);
+    expect(f.stored.size).toBe(0);
+  });
+});

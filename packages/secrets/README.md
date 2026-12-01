@@ -363,6 +363,13 @@ non-committed finalizer status triggers rollback. Sink identity comparison uses
 the full attested `sinkName`, `reference`, `version`, and `storedAt` tuple.
 Sinks must also implement idempotent `removeByCredentialId(...)` for ambiguous
 store failures, and every inventory entry must identify its credential.
+Nonterminal `finalization-pending` receipts retain ownership of their exact
+credential/sink tuple even beyond the orphan grace period. This prevents an
+unknown delivered outcome from being revoked by a routine orphan sweep; it
+does not grant active authority or put pending receipts in issued-only missing
+material diagnostics. Resolve pending finalization or its durable compensation
+intent through `recoverPendingRollbacks()`. Different sink versions/credentials
+and positively terminal receipts keep the existing orphan classification.
 Orphan recovery re-runs reconciliation and applies a configurable age grace
 before deleting an unchanged sink version. Failed pre-receipt rollback records a
 non-secret pending event, retries automatically, and can be resumed after a

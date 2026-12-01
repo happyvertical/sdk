@@ -1439,13 +1439,22 @@ export class CredentialCustody {
         terminal.add(replacement.replacesReceiptId);
       }
     }
-    const active = receipts.filter(
+    const pending = new Set(
+      events
+        .filter((event) => event.type === 'finalization-pending')
+        .map((event) => event.receiptId),
+    );
+    // Unknown activation is still custody ownership, never active authority.
+    // Its exact sink version belongs to finalization/compensation recovery, not
+    // an age-based orphan sweep that cannot establish the remote outcome.
+    const owned = receipts.filter(
       (receipt): receipt is CustodyReceipt & { sink: SecretSinkRecord } =>
         receipt.mode === 'durable' &&
         receipt.sink !== undefined &&
-        issued.has(receipt.receiptId) &&
+        (issued.has(receipt.receiptId) || pending.has(receipt.receiptId)) &&
         !terminal.has(receipt.receiptId),
     );
+    const active = owned.filter((receipt) => issued.has(receipt.receiptId));
     const orphanCutoff = this.#now().getTime() - this.#orphanGraceMs;
     return {
       checkedAt: this.#now().toISOString(),
@@ -1453,7 +1462,7 @@ export class CredentialCustody {
         (entry) =>
           parseTimestamp(entry.storedAt, 'storedAt', 'reconcile') <=
             orphanCutoff &&
-          !active.some(
+          !owned.some(
             (receipt) =>
               sameSinkRecord(receipt.sink, entry) &&
               entry.credentialId === receipt.credentialId,
