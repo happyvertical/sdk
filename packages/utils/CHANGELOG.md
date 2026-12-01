@@ -1,5 +1,13 @@
 # @happyvertical/utils
 
+## 0.120.1
+
+### Patch Changes
+
+- ### Bug Fixes
+
+  - reconcile uncertain credential finalization (#1599) (secrets)
+
 ## 0.120.0
 
 ## 0.119.0
