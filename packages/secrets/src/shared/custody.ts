@@ -369,7 +369,8 @@ export interface CustodyLedger {
   recordIssuance(receipt: CustodyReceipt, event: CustodyEvent): Promise<void>;
   /**
    * Idempotently appends the issued event and optional retirement-pending
-   * followup in one transaction. No other event types are accepted.
+   * followup in one transaction. No other event types are accepted. A first
+   * commit must reject terminal receipts atomically; exact original replay is valid.
    */
   commitIssuance(
     receiptId: string,
@@ -479,6 +480,19 @@ export class InMemoryCustodyLedger implements CustodyLedger {
   }
 
   async appendEvent(event: CustodyEvent): Promise<void> {
+    if (
+      event.type === 'rollback-pending' &&
+      event.reason === 'finalization compensation' &&
+      this.#events.some(
+        (item) => item.type === 'issued' && item.receiptId === event.receiptId,
+      )
+    ) {
+      throw new CustodyError(
+        'CUSTODY_FINALIZATION_ALREADY_COMMITTED',
+        'record',
+        'Committed issuance cannot start finalization compensation',
+      );
+    }
     if (!this.#assertEventIdentity(event)) {
       this.#events.push(structuredClone(event));
     }
@@ -543,6 +557,22 @@ export class InMemoryCustodyLedger implements CustodyLedger {
         'CUSTODY_EVENT_ID_CONFLICT',
         'record',
         'Committed issuance requires its original followup association',
+      );
+    }
+    if (
+      !issued &&
+      this.#events.some(
+        (item) =>
+          item.receiptId === receiptId &&
+          (['revoked', 'expired', 'replaced'].includes(item.type) ||
+            (item.type === 'rollback-pending' &&
+              item.reason === 'finalization compensation')),
+      )
+    ) {
+      throw new CustodyError(
+        'CUSTODY_RECEIPT_TERMINAL',
+        'record',
+        'A terminal custody receipt cannot be issued',
       );
     }
     const nextEvent = existing ? undefined : structuredClone(event);
@@ -981,10 +1011,23 @@ export class CredentialCustody {
         const requiresSink = request.mode === 'durable';
         try {
           if (receiptRecorded && preparedReceipt) {
-            await this.#abortAndRevoke(
+            const outcome = await this.#reconcileFinalization(
               preparedReceipt,
               `rollback after ${stage}`,
             );
+            if (outcome === 'issued') {
+              throw new CustodyError(
+                'CUSTODY_COMMITTED_WITHOUT_LEASE',
+                'record',
+                'Credential issuance committed; recover by its receipt instead of reissuing',
+                {
+                  details: {
+                    receiptId: preparedReceipt.receiptId,
+                    credentialId: preparedReceipt.credentialId,
+                  },
+                },
+              );
+            }
           } else {
             await this.#rollback(
               issued.credentialId,
@@ -994,6 +1037,28 @@ export class CredentialCustody {
             );
           }
         } catch (rollbackCause) {
+          if (
+            receiptRecorded &&
+            preparedReceipt &&
+            rollbackCause instanceof CustodyError &&
+            (rollbackCause.code === 'CUSTODY_COMMITTED_WITHOUT_LEASE' ||
+              (rollbackCause.code === 'CUSTODY_ROLLBACK_FAILED' &&
+                rollbackCause.details?.recoveryId))
+          ) {
+            throw rollbackCause;
+          }
+          if (
+            receiptRecorded &&
+            preparedReceipt &&
+            rollbackCause instanceof CustodyError &&
+            rollbackCause.code === 'CUSTODY_FINALIZATION_PENDING'
+          ) {
+            this.#scheduleFinalizationTakeover(
+              preparedReceipt.finalizationId,
+              this.#now().getTime() + this.#ephemeralRevokeRetryMs,
+            );
+            throw rollbackCause;
+          }
           const recoveryId = randomUUID();
           const pendingEvent: CustodyEvent = {
             ...this.#event(
@@ -1143,44 +1208,12 @@ export class CredentialCustody {
         })(),
     )) {
       try {
-        const status = await this.#finalizer.status({
-          receipt: structuredClone(receipt),
-        });
-        if (status === 'committed') {
-          const predecessor = receipt.replacesReceiptId
-            ? receipts.find(
-                (item) => item.receiptId === receipt.replacesReceiptId,
-              )
-            : undefined;
-          const recoveryId = predecessor ? randomUUID() : undefined;
-          await this.#ledger.commitIssuance(
-            receipt.receiptId,
-            this.#event('issued', receipt.receiptId),
-            predecessor && recoveryId
-              ? {
-                  ...this.#event('retirement-pending', predecessor.receiptId),
-                  eventId: recoveryId,
-                  recoveryId,
-                  credentialId: predecessor.credentialId,
-                  recoveryReceipt: structuredClone(predecessor),
-                  replacementReceiptId: receipt.receiptId,
-                }
-              : undefined,
-          );
-          activeIds.add(receipt.receiptId);
-          if (predecessor && recoveryId) {
-            this.#scheduleRetirement(
-              recoveryId,
-              predecessor,
-              receipt.receiptId,
-            );
-          }
-        } else {
-          await this.#abortAndRevoke(
-            receipt,
-            'incomplete finalization recovery',
-          );
-        }
+        const outcome = await this.#reconcileFinalization(
+          receipt,
+          'incomplete finalization recovery',
+        );
+        if (outcome === 'issued') activeIds.add(receipt.receiptId);
+        else terminalIds.add(receipt.receiptId);
       } catch {
         failures.push(receipt.finalizationId);
         this.#scheduleFinalizationTakeover(
@@ -1238,10 +1271,27 @@ export class CredentialCustody {
       try {
         assertSafeIdentifier(pending.credentialId, 'credentialId', 'revoke');
         if (pending.receiptId && pending.finalizationReceipt) {
-          await this.#abortAndRevoke(
+          await this.#assertRecoveryReceipt(
             pending.finalizationReceipt,
-            'pending rollback recovery',
+            pending,
           );
+          if (this.#isIssuanceRollback(pending)) {
+            const outcome = await this.#reconcileFinalization(
+              pending.finalizationReceipt,
+              'pending issuance recovery',
+              true,
+            );
+            if (outcome === 'issued') activeIds.add(pending.receiptId);
+            else {
+              activeIds.delete(pending.receiptId);
+              terminalIds.add(pending.receiptId);
+            }
+          } else {
+            await this.#abortAndRevoke(
+              pending.finalizationReceipt,
+              'pending rollback recovery',
+            );
+          }
         } else {
           await this.#rollback(
             pending.credentialId,
@@ -1256,8 +1306,13 @@ export class CredentialCustody {
           pending.sinkReference,
         );
         if (pending.receiptId) {
-          terminalIds.add(pending.receiptId);
-          this.#leaseInvalidators.delete(pending.receiptId);
+          if (
+            !activeIds.has(pending.receiptId) ||
+            !this.#isIssuanceRollback(pending)
+          ) {
+            terminalIds.add(pending.receiptId);
+            this.#leaseInvalidators.delete(pending.receiptId);
+          }
         }
       } catch {
         failures.push(pending.recoveryId);
@@ -1269,6 +1324,7 @@ export class CredentialCustody {
           pending.requiresSink === true,
           pending.finalizationReceipt,
           Boolean(pending.receiptId),
+          this.#isIssuanceRollback(pending),
         );
       }
     }
@@ -1383,13 +1439,22 @@ export class CredentialCustody {
         terminal.add(replacement.replacesReceiptId);
       }
     }
-    const active = receipts.filter(
+    const pending = new Set(
+      events
+        .filter((event) => event.type === 'finalization-pending')
+        .map((event) => event.receiptId),
+    );
+    // Unknown activation is still custody ownership, never active authority.
+    // Its exact sink version belongs to finalization/compensation recovery, not
+    // an age-based orphan sweep that cannot establish the remote outcome.
+    const owned = receipts.filter(
       (receipt): receipt is CustodyReceipt & { sink: SecretSinkRecord } =>
         receipt.mode === 'durable' &&
         receipt.sink !== undefined &&
-        issued.has(receipt.receiptId) &&
+        (issued.has(receipt.receiptId) || pending.has(receipt.receiptId)) &&
         !terminal.has(receipt.receiptId),
     );
+    const active = owned.filter((receipt) => issued.has(receipt.receiptId));
     const orphanCutoff = this.#now().getTime() - this.#orphanGraceMs;
     return {
       checkedAt: this.#now().toISOString(),
@@ -1397,7 +1462,7 @@ export class CredentialCustody {
         (entry) =>
           parseTimestamp(entry.storedAt, 'storedAt', 'reconcile') <=
             orphanCutoff &&
-          !active.some(
+          !owned.some(
             (receipt) =>
               sameSinkRecord(receipt.sink, entry) &&
               entry.credentialId === receipt.credentialId,
@@ -1676,6 +1741,226 @@ export class CredentialCustody {
     }
   }
 
+  #isIssuanceRollback(event: CustodyEvent): boolean {
+    return (
+      event.reason === 'rollback after activate' ||
+      event.reason === 'rollback after record'
+    );
+  }
+
+  async #assertRecoveryReceipt(
+    receipt: CustodyReceipt,
+    pending?: Pick<
+      CustodyEvent,
+      'receiptId' | 'credentialId' | 'sinkReference'
+    >,
+  ): Promise<void> {
+    const canonical = await this.#findReceipt(receipt.receiptId);
+    if (
+      JSON.stringify(canonicalize(canonical)) !==
+        JSON.stringify(canonicalize(receipt)) ||
+      receipt.issuer !== this.#issuer.name ||
+      receipt.finalizer !== this.#finalizer.name ||
+      (receipt.sink && receipt.sink.sinkName !== this.#sink?.name) ||
+      (pending &&
+        (pending.receiptId !== receipt.receiptId ||
+          pending.credentialId !== receipt.credentialId ||
+          (pending.sinkReference !== undefined &&
+            pending.sinkReference !== receipt.sink?.reference)))
+    ) {
+      throw new CustodyError(
+        'CUSTODY_FINALIZATION_PENDING',
+        'reconcile',
+        'Custody recovery identity does not match its canonical receipt',
+      );
+    }
+  }
+
+  async #reconcileFinalization(
+    receipt: CustodyReceipt,
+    reason: string,
+    retryTerminalCleanup = false,
+  ): Promise<'issued' | 'terminal'> {
+    await this.#assertRecoveryReceipt(receipt);
+    if (
+      retryTerminalCleanup &&
+      (await this.#ledger.listEvents()).some(
+        (event) =>
+          event.receiptId === receipt.receiptId &&
+          ['revoked', 'expired', 'replaced'].includes(event.type),
+      )
+    ) {
+      // A terminal credential event does not prove an earlier finalizer abort succeeded.
+      await this.#abortAndRevoke(receipt, reason);
+      return 'terminal';
+    }
+    const pending = (cause?: unknown) =>
+      new CustodyError(
+        'CUSTODY_FINALIZATION_PENDING',
+        'reconcile',
+        'Credential finalization is pending authoritative reconciliation',
+        { cause },
+      );
+    const resumeRecorded = async (): Promise<
+      'issued' | 'terminal' | undefined
+    > => {
+      const events = await this.#ledger.listEvents();
+      if (
+        events.some(
+          (event) =>
+            event.receiptId === receipt.receiptId &&
+            (['revoked', 'expired', 'replaced'].includes(event.type) ||
+              (event.type === 'rollback-pending' &&
+                event.reason === 'finalization compensation')),
+        )
+      )
+        return 'terminal';
+      const issued = events.find(
+        (event) =>
+          event.type === 'issued' && event.receiptId === receipt.receiptId,
+      );
+      if (!issued) return undefined;
+      if (receipt.replacesReceiptId) {
+        const retirement = events.find(
+          (event) =>
+            event.type === 'retirement-pending' &&
+            event.replacementReceiptId === receipt.receiptId,
+        );
+        if (
+          !retirement?.recoveryId ||
+          !retirement.recoveryReceipt ||
+          retirement.receiptId !== receipt.replacesReceiptId ||
+          retirement.recoveryReceipt.receiptId !== receipt.replacesReceiptId ||
+          retirement.credentialId !== retirement.recoveryReceipt.credentialId
+        )
+          throw pending();
+        await this.#assertRecoveryReceipt(retirement.recoveryReceipt);
+        if (
+          !events.some(
+            (event) =>
+              event.type === 'retirement-complete' &&
+              event.recoveryId === retirement.recoveryId,
+          )
+        ) {
+          this.#scheduleRetirement(
+            retirement.recoveryId,
+            retirement.recoveryReceipt,
+            receipt.receiptId,
+          );
+        }
+      }
+      if (receipt.mode === 'ephemeral' && receipt.expiresAt) {
+        this.#scheduleReceiptExpiry(
+          receipt,
+          parseTimestamp(receipt.expiresAt, 'expiresAt', 'revoke'),
+        );
+      }
+      return 'issued';
+    };
+    try {
+      const recorded = await resumeRecorded();
+      if (recorded) return recorded;
+      const status = await this.#finalizer.status({
+        receipt: structuredClone(receipt),
+      });
+      if (status === 'committed') {
+        // Status may itself race a terminal write or another reconciliation.
+        const concurrent = await resumeRecorded();
+        if (concurrent) return concurrent;
+        const predecessor = receipt.replacesReceiptId
+          ? await this.#findReceipt(receipt.replacesReceiptId)
+          : undefined;
+        const recoveryId = predecessor ? randomUUID() : undefined;
+        try {
+          await this.#ledger.commitIssuance(
+            receipt.receiptId,
+            this.#event('issued', receipt.receiptId),
+            predecessor && recoveryId
+              ? {
+                  ...this.#event('retirement-pending', predecessor.receiptId),
+                  eventId: recoveryId,
+                  recoveryId,
+                  credentialId: predecessor.credentialId,
+                  recoveryReceipt: structuredClone(predecessor),
+                  replacementReceiptId: receipt.receiptId,
+                }
+              : undefined,
+          );
+        } catch (cause) {
+          const persisted = await resumeRecorded();
+          if (persisted) return persisted;
+          throw pending(cause);
+        }
+        return (
+          (await resumeRecorded()) ??
+          (() => {
+            throw pending();
+          })()
+        );
+      }
+      if (!['missing', 'prepared', 'aborted'].includes(status)) throw pending();
+    } catch (cause) {
+      throw pending(cause);
+    }
+    // Persist the irreversible decision before abort/revoke/sink effects. A lost
+    // reply or crash must never turn partially revoked custody back into issuance.
+    const recoveryId = randomUUID();
+    const intent: CustodyEvent = {
+      ...this.#event(
+        'rollback-pending',
+        receipt.receiptId,
+        receipt.sink?.reference,
+        'finalization compensation',
+      ),
+      eventId: recoveryId,
+      recoveryId,
+      credentialId: receipt.credentialId,
+      requiresSink: receipt.mode === 'durable',
+      finalizationReceipt: structuredClone(receipt),
+    };
+    try {
+      await this.#ledger.appendEvent(intent);
+    } catch (cause) {
+      const events = await this.#ledger.listEvents();
+      if (
+        !events.some(
+          (event) =>
+            event.eventId === intent.eventId && sameCustodyEvent(event, intent),
+        )
+      ) {
+        const recorded = await resumeRecorded();
+        if (recorded) return recorded;
+        throw pending(cause);
+      }
+    }
+    try {
+      await this.#abortAndRevoke(receipt, reason);
+      await this.#completeRollback(
+        recoveryId,
+        receipt.credentialId,
+        receipt.sink?.reference,
+      );
+    } catch (cause) {
+      this.#scheduleRollback(
+        recoveryId,
+        receipt.credentialId,
+        receipt.sink,
+        'revoke',
+        receipt.mode === 'durable',
+        receipt,
+        true,
+        false,
+      );
+      throw new CustodyError(
+        'CUSTODY_ROLLBACK_FAILED',
+        'revoke',
+        'Finalization compensation is pending retry',
+        { cause, details: { recoveryId } },
+      );
+    }
+    return 'terminal';
+  }
+
   async #abortAndRevoke(
     receipt: CustodyReceipt,
     reason: string,
@@ -1801,6 +2086,7 @@ export class CredentialCustody {
     requiresSink: boolean,
     finalizationReceipt?: CustodyReceipt,
     receiptRecorded = false,
+    reconcileIssuance = failedStage === 'activate' || failedStage === 'record',
   ): void {
     if (this.#pendingTimers.has(recoveryId)) return;
     const timer = setTimeout(() => {
@@ -1808,10 +2094,22 @@ export class CredentialCustody {
       Promise.resolve()
         .then(async () => {
           if (receiptRecorded && finalizationReceipt) {
-            await this.#abortAndRevoke(
-              finalizationReceipt,
-              `rollback after ${failedStage}`,
-            );
+            await this.#assertRecoveryReceipt(finalizationReceipt, {
+              receiptId: finalizationReceipt.receiptId,
+              credentialId,
+              sinkReference: sinkRecord?.reference,
+            });
+            if (reconcileIssuance)
+              await this.#reconcileFinalization(
+                finalizationReceipt,
+                `rollback after ${failedStage}`,
+                true,
+              );
+            else
+              await this.#abortAndRevoke(
+                finalizationReceipt,
+                `rollback after ${failedStage}`,
+              );
           } else {
             await this.#rollback(
               credentialId,
@@ -1856,6 +2154,7 @@ export class CredentialCustody {
               requiresSink,
               finalizationReceipt,
               receiptRecorded,
+              reconcileIssuance,
             );
           }
         });

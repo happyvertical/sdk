@@ -308,7 +308,25 @@ Only then does rotation retire the predecessor. Cleanup failure keeps the new
 credential active and is retried by `recoverPendingRollbacks()`. The finalizer's
 `status` resolves crash ambiguity; `abort` and issuer/sink cleanup run
 independently. Implement `prepare`, `commit`, `abort`, and `status` idempotently
-by `finalizationId`. Fresh pending transactions are protected from concurrent
+by `finalizationId`. A failed prepare/commit or lost ledger reply is reconciled
+against fresh authoritative status before compensation. If status is unavailable
+or unrecognized, issuance rejects with `CUSTODY_FINALIZATION_PENDING`, retains the
+exact receipt and sink version, and retries; it returns no credential lease.
+`committed` must mean the exact finalization, including required consumer delivery,
+is durable under current authority. A provider must throw on transient transport,
+consumer, or custody failures rather than report a noncommitted status. Explicit
+`missing`, `prepared`, or `aborted` permits existing exact compensation. Recovery
+recognizes already persisted issuance and retirement identities after lost replies;
+it never creates another identity to replace an acknowledged-lost commit. If immediate reconciliation proves commitment but no lease can be returned,
+issuance rejects with `CUSTODY_COMMITTED_WITHOUT_LEASE`; its `details.receiptId`
+and `details.credentialId` identify the live result. Recover or inspect that exact
+receipt instead of blindly repeating issue/rotation. Once positive noncommitted
+status authorizes compensation, a distinct durable rollback intent is recorded
+before destructive effects and is retried revoke-only, even if remote status
+later changes. Legacy ambiguous issuance rollback entries still reconcile status. Terminal
+receipts cannot acquire a new issuance commit; exact replay of an original commit
+remains valid. Intentional child-process security cleanup remains revoke-only.
+Fresh pending transactions are protected from concurrent
 takeover for `finalizationTakeoverMs` (30 seconds by default); a one-shot
 recovery call schedules takeover automatically at that deadline.
 
@@ -345,6 +363,13 @@ non-committed finalizer status triggers rollback. Sink identity comparison uses
 the full attested `sinkName`, `reference`, `version`, and `storedAt` tuple.
 Sinks must also implement idempotent `removeByCredentialId(...)` for ambiguous
 store failures, and every inventory entry must identify its credential.
+Nonterminal `finalization-pending` receipts retain ownership of their exact
+credential/sink tuple even beyond the orphan grace period. This prevents an
+unknown delivered outcome from being revoked by a routine orphan sweep; it
+does not grant active authority or put pending receipts in issued-only missing
+material diagnostics. Resolve pending finalization or its durable compensation
+intent through `recoverPendingRollbacks()`. Different sink versions/credentials
+and positively terminal receipts keep the existing orphan classification.
 Orphan recovery re-runs reconciliation and applies a configurable age grace
 before deleting an unchanged sink version. Failed pre-receipt rollback records a
 non-secret pending event, retries automatically, and can be resumed after a
