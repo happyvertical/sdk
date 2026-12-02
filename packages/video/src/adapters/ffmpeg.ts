@@ -448,7 +448,8 @@ export class FFmpegProcessor implements VideoProcessor {
    *
    * With `rgbSource` (frames known to be RGB), a requested matrix or range is
    * also used for the RGB to YUV conversion, so the tags describe the pixels
-   * instead of relabelling frames swscale converted with its BT.601 default.
+   * instead of relabelling frames swscale already converted (on ffmpeg 5.1
+   * a full-range tag ended up on limited-range pixels).
    */
   private getVideoFilterArgs(
     video: VideoCodecOptions | undefined,

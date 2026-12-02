@@ -332,9 +332,10 @@ await processor.transcodeFile('in.mov', 'out.mp4', {
 - WebP frames are RGB. When `video.colorspace` and/or `video.colorRange` are
   set, the frames are converted to the YUV `pixelFormat` with the matching
   swscale matrix and range (`accurate_rnd+full_chroma_int`, or `scaleFlags`)
-  before the tags are applied, so the tags describe the pixels. Older FFmpeg
-  builds (for example 5.1) otherwise convert with BT.601 and only relabel the
-  frames, which shifts hue. Supported colorspaces: `bt709`, `bt470bg`,
+  before the tags are applied, so the tags describe the pixels. Without it,
+  `setparams` only labels frames that swscale already converted: on Debian
+  bookworm's ffmpeg 5.1 a `colorRange: 'pc'` tag was written on limited-range
+  pixels (about 16 levels off). Supported colorspaces: `bt709`, `bt470bg`,
   `smpte170m`, `smpte240m`, `fcc`, `bt2020nc`; for any other value the frames
   keep the previous behaviour (default matrix, tag only) and a warning is logged.
 

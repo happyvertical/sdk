@@ -299,7 +299,7 @@ describe.skipIf(!available)('FFmpegProcessor (unmocked ffmpeg)', () => {
           '-select_streams',
           'v:0',
           '-show_entries',
-          'frame=pict_type',
+          'frame=best_effort_timestamp_time,pict_type',
           '-of',
           'csv=p=0',
           out,
@@ -308,8 +308,12 @@ describe.skipIf(!available)('FFmpegProcessor (unmocked ffmpeg)', () => {
       )
         .trim()
         .split('\n');
+      // Order by timestamp: older ffprobe lists frames in decode order, which
+      // shifts indices when B-frames are present.
       const keyframes = frames
-        .map((t, i) => (t.startsWith('I') ? i : -1))
+        .map((line) => line.split(','))
+        .sort((x, y) => Number(x[0]) - Number(y[0]))
+        .map(([, type], i) => (type.startsWith('I') ? i : -1))
         .filter((i) => i >= 0);
       expect(keyframes).toEqual([0, 12, 24, 36, 48]);
 
