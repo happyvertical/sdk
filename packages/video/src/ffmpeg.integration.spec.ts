@@ -290,30 +290,38 @@ describe.skipIf(!available)('FFmpegProcessor (unmocked ffmpeg)', () => {
       expect(a.channels).toBe(2);
       expectFaststart(await topLevelBoxes(out));
 
-      // Fixed GOP: keyframes every 12 frames, none from scene cuts
-      const frames = execFileSync(
-        'ffprobe',
-        [
-          '-v',
-          'error',
-          '-select_streams',
-          'v:0',
-          '-show_entries',
-          'frame=best_effort_timestamp_time,pict_type',
-          '-of',
-          'csv=p=0',
-          out,
-        ],
-        { encoding: 'utf8' },
-      )
-        .trim()
-        .split('\n');
-      // Order by timestamp: older ffprobe lists frames in decode order, which
-      // shifts indices when B-frames are present.
+      // Fixed GOP: keyframes every 12 frames, none from scene cuts. Order by
+      // timestamp: older ffprobe lists frames in decode order, which shifts
+      // indices when B-frames are present.
+      const { frames } = JSON.parse(
+        execFileSync(
+          'ffprobe',
+          [
+            '-v',
+            'error',
+            '-select_streams',
+            'v:0',
+            '-show_entries',
+            'frame=best_effort_timestamp_time,pict_type',
+            '-of',
+            'json',
+            out,
+          ],
+          { encoding: 'utf8' },
+        ),
+      ) as {
+        frames: Array<{
+          best_effort_timestamp_time: string;
+          pict_type: string;
+        }>;
+      };
       const keyframes = frames
-        .map((line) => line.split(','))
-        .sort((x, y) => Number(x[0]) - Number(y[0]))
-        .map(([, type], i) => (type.startsWith('I') ? i : -1))
+        .sort(
+          (x, y) =>
+            Number(x.best_effort_timestamp_time) -
+            Number(y.best_effort_timestamp_time),
+        )
+        .map((f, i) => (f.pict_type === 'I' ? i : -1))
         .filter((i) => i >= 0);
       expect(keyframes).toEqual([0, 12, 24, 36, 48]);
 
