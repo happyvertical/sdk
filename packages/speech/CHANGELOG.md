@@ -1,5 +1,11 @@
 # @happyvertical/speech
 
+## 0.121.0
+
+### Minor Changes
+
+- 572d660: Add the pure `@happyvertical/speech/captions` subpath: `tokenizeScript`, `alignScriptToWords`, `buildCaptionCues`, `formatSrt` and `formatWebVtt`.
+
 ## 0.120.1
 
 ## 0.120.0

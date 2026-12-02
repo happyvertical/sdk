@@ -1,6 +1,6 @@
 {
   "name": "@happyvertical/speech",
-  "version": "0.120.1",
+  "version": "0.121.0",
   "description": "Speech provider abstraction for STT and TTS backends",
   "type": "module",
   "main": "./dist/index.js",

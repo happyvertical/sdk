@@ -1,5 +1,12 @@
 # @happyvertical/jobs
 
+## 0.121.0
+
+### Patch Changes
+
+- @happyvertical/sql@0.121.0
+- @happyvertical/utils@0.121.0
+
 ## 0.120.1
 
 ### Patch Changes
