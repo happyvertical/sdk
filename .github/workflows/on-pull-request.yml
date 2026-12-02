@@ -716,6 +716,59 @@ jobs:
       contents: read
       packages: read
 
+  video-scope:
+    name: Detect Video Test Scope
+    if: >-
+      github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' &&
+      contains(fromJSON('["opened","synchronize","reopened"]'), github.event.action))
+    runs-on: ubuntu-latest
+    outputs:
+      required: ${{ github.event_name == 'merge_group' && 'true' || steps.filter.outputs.video }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.CHECKOUT_REF }}
+      - name: Detect video-sensitive changes
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
+        with:
+          filters: |
+            video:
+              - '.github/actions/**'
+              - '.github/workflows/on-pull-request.yml'
+              - '.github/workflows/video-ffmpeg-tests.yml'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - 'turbo.json'
+              - 'vitest.config.*'
+              - 'vitest.package.config.*'
+              - 'vitest.shared.*'
+              - 'vitest.setup.*'
+              - 'packages/video/**'
+              - 'packages/images/**'
+              - 'packages/logger/**'
+              - 'packages/utils/**'
+
+  video-ffmpeg:
+    name: Video FFmpeg
+    needs: video-scope
+    if: >-
+      needs.video-scope.outputs.required == 'true' &&
+      (github.event_name == 'merge_group' ||
+      (github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["opened","synchronize","reopened"]'), github.event.action)))
+    uses: ./.github/workflows/video-ffmpeg-tests.yml
+    with:
+      checkout_ref: ${{ github.event.pull_request.head.sha || github.sha }}
+    permissions:
+      contents: read
+      packages: read
+
   publish-dry-run:
     name: Publish Dry Run
     if: >-
@@ -737,7 +790,7 @@ jobs:
     # having code validation silently not run.
     name: Required CI
     if: always()
-    needs: [changeset-check, validate-commits, validate-workflows, check-naming, doc-coverage, test, docs-build, secret-scan, postgres-scope, postgres-tests, publish-dry-run]
+    needs: [changeset-check, validate-commits, validate-workflows, check-naming, doc-coverage, test, docs-build, secret-scan, postgres-scope, postgres-tests, video-scope, video-ffmpeg, publish-dry-run]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -757,6 +810,9 @@ jobs:
           POSTGRES_ENABLED: ${{ vars.CI_POSTGRES_ENABLED }}
           POSTGRES_TESTS: ${{ needs.postgres-tests.result }}
           PUBLISH_DRY_RUN: ${{ needs.publish-dry-run.result }}
+          VIDEO_SCOPE: ${{ needs.video-scope.result }}
+          VIDEO_REQUIRED: ${{ needs.video-scope.outputs.required }}
+          VIDEO_FFMPEG: ${{ needs.video-ffmpeg.result }}
         run: |
           set -euo pipefail
           # The reusable PostgreSQL workflow always runs the complete registry;
@@ -769,7 +825,15 @@ jobs:
               exit 1
             fi
           fi
-          for result in "$CHANGESET_CHECK" "$VALIDATE_COMMITS" "$VALIDATE_WORKFLOWS" "$CHECK_NAMING" "$DOC_COVERAGE" "$TEST" "$DOCS_BUILD" "$SECRET_SCAN" "$POSTGRES_SCOPE" "$PUBLISH_DRY_RUN"; do
+          # The bookworm ffmpeg lane is skipped only when the change is out of
+          # its scope; an in-scope skip or any other non-success fails.
+          if [ "$VIDEO_FFMPEG" != success ]; then
+            if [ "$VIDEO_REQUIRED" = "true" ] || [ "$VIDEO_FFMPEG" != skipped ]; then
+              echo "::error::video ffmpeg validation did not succeed: required=$VIDEO_REQUIRED result=$VIDEO_FFMPEG"
+              exit 1
+            fi
+          fi
+          for result in "$VIDEO_SCOPE" "$CHANGESET_CHECK" "$VALIDATE_COMMITS" "$VALIDATE_WORKFLOWS" "$CHECK_NAMING" "$DOC_COVERAGE" "$TEST" "$DOCS_BUILD" "$SECRET_SCAN" "$POSTGRES_SCOPE" "$PUBLISH_DRY_RUN"; do
             if [ "$result" != success ]; then
               echo "::error::full validation did not succeed: changeset-check=$CHANGESET_CHECK validate-commits=$VALIDATE_COMMITS validate-workflows=$VALIDATE_WORKFLOWS check-naming=$CHECK_NAMING doc-coverage=$DOC_COVERAGE test=$TEST docs-build=$DOCS_BUILD secret-scan=$SECRET_SCAN postgres-scope=$POSTGRES_SCOPE postgres-tests=$POSTGRES_TESTS publish-dry-run=$PUBLISH_DRY_RUN"
               exit 1

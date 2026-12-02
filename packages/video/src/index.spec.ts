@@ -248,6 +248,42 @@ describe('video package', () => {
         expect(threaded[threaded.indexOf('-threads') + 1]).toBe('1');
       });
 
+      it('never combines a per-stream frame limit with a mapped audio stream', async () => {
+        // On ffmpeg before 7, -frames:v with an audio stream closes all
+        // outputs when video reaches its limit, truncating the audio.
+        const webp = await createTwoFrameAnimatedWebp();
+        const lists = [
+          await capture((p, out) =>
+            p.convertAnimatedWebpToMp4File(webp, out, {
+              audio: {
+                path: join(dirname(out), 'a.mp3'),
+                shortest: true,
+                maxDuration: 1,
+              },
+            }),
+          ),
+          await capture((p, out) =>
+            p.muxAudioFile(
+              join(dirname(out), 'in.mp4'),
+              join(dirname(out), 'a.mp3'),
+              out,
+              { shortest: true, maxDuration: 1 },
+            ),
+          ),
+          await capture((p, out) =>
+            p.mixAudioFile(
+              join(dirname(out), 'in.mp4'),
+              join(dirname(out), 'a.mp3'),
+              out,
+            ),
+          ),
+        ];
+        for (const args of lists) {
+          expect(args).not.toContain('-frames:v');
+          expect(args).not.toContain('-vframes');
+        }
+      });
+
       it('builds an explicit mux command', async () => {
         const args = await capture((p, out) =>
           p.muxAudioFile(

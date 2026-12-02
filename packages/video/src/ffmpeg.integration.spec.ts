@@ -76,6 +76,31 @@ function probe(path: string, extraArgs: string[] = []): any {
   );
 }
 
+const requireFfmpeg = process.env.VIDEO_REQUIRE_FFMPEG === '1';
+
+/** CI lane (bookworm ffmpeg 5.1): a missing ffmpeg must fail, not skip. */
+/** Duration in seconds of the first stream of a type, from the container */
+function streamDuration(path: string, type: 'audio' | 'video'): number {
+  const stream = probe(path).streams.find((s: any) => s.codec_type === type);
+  expect(stream, `${type} stream present in ${path}`).toBeDefined();
+  return Number(stream.duration);
+}
+
+describe.runIf(requireFfmpeg)('required ffmpeg', () => {
+  it('is installed with ffprobe and libx264 at the expected version', () => {
+    expect(available).toBe(true);
+    const expected = process.env.VIDEO_EXPECT_FFMPEG_VERSION;
+    if (expected) {
+      const line = execFileSync('ffmpeg', ['-version'], {
+        encoding: 'utf8',
+      }).split('\n')[0];
+      expect(line).toMatch(
+        new RegExp(`^ffmpeg version ${expected.replace('.', '\\.')}[.-]`),
+      );
+    }
+  });
+});
+
 describe.skipIf(!available)('FFmpegProcessor (unmocked ffmpeg)', () => {
   let dir: string;
   let source: string; // 2s 64x64 h264 + aac, moov at end
@@ -588,17 +613,46 @@ describe.skipIf(!available)('FFmpegProcessor (unmocked ffmpeg)', () => {
       expectFaststart(await topLevelBoxes(out));
     });
 
-    it('honours shortest and maxDuration', async () => {
-      const long = join(dir, 'mux-long.mp4');
-      await processor.muxAudioFile(source, narration, long, {
-        maxDuration: 1,
+    it('honours shortest and maxDuration with both streams present', async () => {
+      const shortAudio = join(dir, 'short-audio.mp3');
+      ffmpeg(
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=330:duration=1',
+        '-c:a',
+        'libmp3lame',
+        shortAudio,
+      );
+      // Longest stream wins by default: 2s video + 1s audio
+      const longest = join(dir, 'mux-longest.mp4');
+      await processor.muxAudioFile(source, shortAudio, longest, {
+        audio: { codec: 'aac' },
       });
-      expect(Number(probe(long).format.duration)).toBeLessThan(1.3);
+      expect(streamDuration(longest, 'video')).toBeGreaterThan(1.8);
+      expect(streamDuration(longest, 'audio')).toBeGreaterThan(0.8);
+      expect(Number(probe(longest).format.duration)).toBeGreaterThan(1.8);
+
+      // shortest ends both at the 1s audio, audio still present
       const short = join(dir, 'mux-short.mp4');
-      await processor.muxAudioFile(source, narration, short, {
+      await processor.muxAudioFile(source, shortAudio, short, {
+        audio: { codec: 'aac' },
         shortest: true,
       });
-      expect(Number(probe(short).format.duration)).toBeLessThan(2.3);
+      expect(streamDuration(short, 'audio')).toBeGreaterThan(0.8);
+      expect(streamDuration(short, 'audio')).toBeLessThan(1.3);
+      expect(streamDuration(short, 'video')).toBeLessThan(1.3);
+
+      // maxDuration cuts both streams at 1s, audio still present
+      const capped = join(dir, 'mux-capped.mp4');
+      await processor.muxAudioFile(source, narration, capped, {
+        audio: { codec: 'aac' },
+        maxDuration: 1,
+      });
+      expect(streamDuration(capped, 'audio')).toBeGreaterThan(0.8);
+      expect(streamDuration(capped, 'audio')).toBeLessThan(1.3);
+      expect(streamDuration(capped, 'video')).toBeGreaterThan(0.8);
+      expect(streamDuration(capped, 'video')).toBeLessThan(1.3);
     });
 
     it('re-encodes video with explicit codec options', async () => {
@@ -670,24 +724,41 @@ describe.skipIf(!available)('FFmpegProcessor (unmocked ffmpeg)', () => {
       );
 
     it('muxes an audio input with codec and duration rules', async () => {
-      const webp = await animWebp('aud.webp', 4, 10);
-      const out = join(dir, 'webp-audio.mp4');
-      await processor.convertAnimatedWebpToMp4File(webp, out, {
+      const webp = await animWebp('aud.webp', 4, 10); // 1s of video at 4 fps
+      const longest = join(dir, 'webp-audio-longest.mp4');
+      await processor.convertAnimatedWebpToMp4File(webp, longest, {
         fps: 4,
         outputFps: 4,
         audio: {
-          path: narration,
+          path: narration, // 2s
           codec: { codec: 'aac', bitrate: '128k', sampleRate: 48000 },
-          shortest: true,
         },
       });
-      const s = probe(out).streams;
-      expect(s.map((x: any) => x.codec_type).sort()).toEqual([
-        'audio',
-        'video',
-      ]);
-      expect(Number(probe(out).format.duration)).toBeLessThan(1.5);
-      expectFaststart(await topLevelBoxes(out));
+      expect(streamDuration(longest, 'video')).toBeLessThan(1.3);
+      expect(streamDuration(longest, 'audio')).toBeGreaterThan(1.8);
+      expect(
+        probe(longest).streams.find((x: any) => x.codec_type === 'audio')
+          .sample_rate,
+      ).toBe('48000');
+      expectFaststart(await topLevelBoxes(longest));
+
+      const shortest = join(dir, 'webp-audio-shortest.mp4');
+      await processor.convertAnimatedWebpToMp4File(webp, shortest, {
+        fps: 4,
+        audio: { path: narration, codec: { codec: 'aac' }, shortest: true },
+      });
+      expect(streamDuration(shortest, 'video')).toBeGreaterThan(0.8);
+      expect(streamDuration(shortest, 'audio')).toBeGreaterThan(0.8);
+      expect(streamDuration(shortest, 'audio')).toBeLessThan(1.4);
+
+      const capped = join(dir, 'webp-audio-capped.mp4');
+      await processor.convertAnimatedWebpToMp4File(webp, capped, {
+        fps: 4,
+        audio: { path: narration, codec: { codec: 'aac' }, maxDuration: 0.5 },
+      });
+      expect(streamDuration(capped, 'audio')).toBeGreaterThan(0.3);
+      expect(streamDuration(capped, 'audio')).toBeLessThan(0.8);
+      expect(streamDuration(capped, 'video')).toBeLessThan(0.8);
     });
 
     it('concatenates windows, skipping leading frames per window', async () => {
