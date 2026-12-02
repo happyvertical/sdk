@@ -17,10 +17,12 @@ import { ValidationError } from '@happyvertical/utils';
 import sharp from 'sharp';
 
 import type {
+  AudioCodecOptions,
   AudioMixOptions,
   ComposeOptions,
   ExtractFrameOptions,
   LowerThirdConfig,
+  MuxAudioOptions,
   OutputOptions,
   OverlayConfig,
   TranscodeOptions,
@@ -29,6 +31,7 @@ import type {
   VideoProcessor,
   VideoProcessorOptions,
   WebpConvertOptions,
+  WebpWindow,
 } from '../types.js';
 
 const execFileAsync = promisify(execFile);
@@ -37,6 +40,23 @@ const execFileAsync = promisify(execFile);
 const FASTSTART_CONTAINERS = new Set(['mp4', 'm4v', 'mov']);
 
 /** FFmpeg muxer names where they differ from the container extension */
+/** Pixel formats that are RGB-family, where no YUV matrix applies */
+const RGB_PIXEL_FORMAT = /^(a?rgb|a?bgr|rgba|bgra|gbr|gbra)/;
+
+/**
+ * Colour-space tag to swscale `out_color_matrix` name, for converting RGB
+ * frames. Tags without an entry cannot be produced from RGB by swscale.
+ */
+const SWSCALE_MATRICES: Record<string, string> = {
+  bt709: 'bt709',
+  bt470bg: 'bt601',
+  smpte170m: 'smpte170m',
+  smpte240m: 'smpte240m',
+  fcc: 'fcc',
+  bt2020nc: 'bt2020',
+  bt2020_ncl: 'bt2020',
+};
+
 const FORMAT_MUXERS: Record<string, string> = { mkv: 'matroska' };
 
 /**
@@ -397,12 +417,7 @@ export class FFmpegProcessor implements VideoProcessor {
 
     // Audio codec
     if (options.audio) {
-      args.push('-c:a', options.audio.codec);
-      if (options.audio.bitrate) args.push('-b:a', options.audio.bitrate);
-      if (options.audio.sampleRate)
-        args.push('-ar', options.audio.sampleRate.toString());
-      if (options.audio.channels)
-        args.push('-ac', options.audio.channels.toString());
+      args.push(...this.getAudioCodecArgs(options.audio));
     }
 
     // Scaling and color tagging
@@ -430,17 +445,43 @@ export class FFmpegProcessor implements VideoProcessor {
    * Color tags are also applied as frame properties with `setparams`: encoders
    * such as libx264/libx265 take VUI color signaling from the frames, so the
    * `-color_*` codec flags alone are not reliably written to the stream.
+   *
+   * With `rgbSource` (frames known to be RGB), a requested matrix or range is
+   * also used for the RGB to YUV conversion, so the tags describe the pixels
+   * instead of relabelling frames swscale converted with its BT.601 default.
    */
   private getVideoFilterArgs(
     video: VideoCodecOptions | undefined,
     width?: number,
     height?: number,
+    rgbSource = false,
   ): string[] {
     const filters: string[] = [];
 
     if (width || height) {
       const flags = video?.scaleFlags ? `:flags=${video.scaleFlags}` : '';
       filters.push(`scale=${width ?? -1}:${height ?? -1}${flags}`);
+    }
+
+    if (rgbSource && (video?.colorspace || video?.colorRange)) {
+      const pixelFormat = video.pixelFormat ?? 'yuv420p';
+      if (!RGB_PIXEL_FORMAT.test(pixelFormat)) {
+        const opts: string[] = [];
+        if (video.colorspace) {
+          const matrix = SWSCALE_MATRICES[video.colorspace];
+          if (!matrix) {
+            throw new ValidationError(
+              `colorspace '${video.colorspace}' cannot be used to convert RGB frames; use one of: ${Object.keys(SWSCALE_MATRICES).join(', ')}`,
+            );
+          }
+          opts.push(`out_color_matrix=${matrix}`);
+        }
+        if (video.colorRange) opts.push(`out_range=${video.colorRange}`);
+        opts.push(
+          `flags=${video.scaleFlags ?? 'accurate_rnd+full_chroma_int'}`,
+        );
+        filters.push(`scale=${opts.join(':')}`, `format=${pixelFormat}`);
+      }
     }
 
     const tags: string[] = [];
@@ -452,6 +493,17 @@ export class FFmpegProcessor implements VideoProcessor {
     if (tags.length > 0) filters.push(`setparams=${tags.join(':')}`);
 
     return filters.length > 0 ? ['-vf', filters.join(',')] : [];
+  }
+
+  /**
+   * Get FFmpeg args for audio codec options
+   */
+  private getAudioCodecArgs(audio: AudioCodecOptions): string[] {
+    const args = ['-c:a', audio.codec];
+    if (audio.bitrate) args.push('-b:a', audio.bitrate);
+    if (audio.sampleRate) args.push('-ar', audio.sampleRate.toString());
+    if (audio.channels) args.push('-ac', audio.channels.toString());
+    return args;
   }
 
   /**
@@ -529,6 +581,10 @@ export class FFmpegProcessor implements VideoProcessor {
 
     if (options.colorRange) {
       args.push('-color_range', options.colorRange);
+    }
+
+    if (options.threads !== undefined) {
+      args.push('-threads', options.threads.toString());
     }
 
     return args;
@@ -896,6 +952,74 @@ export class FFmpegProcessor implements VideoProcessor {
   }
 
   /**
+   * Mux a video file with a separately supplied audio file, writing to
+   * `outputPath`.
+   *
+   * Unlike `mixAudioFile`, stream mapping, codecs and duration rules are
+   * explicit: the video is copied unless `options.video` gives codec options,
+   * the audio uses `options.audio`, and the output ends at the longest stream
+   * unless `shortest` or `maxDuration` is set.
+   *
+   * @returns `outputPath`
+   */
+  async muxAudioFile(
+    videoPath: string,
+    audioPath: string,
+    outputPath: string,
+    options: MuxAudioOptions = {},
+  ): Promise<string> {
+    await this.assertDistinctPaths([videoPath, audioPath], outputPath);
+    const streamSelector = /^\d+:[va]:\d+$/;
+    const videoStream = options.videoStream ?? '0:v:0';
+    const audioStream = options.audioStream ?? '1:a:0';
+    for (const selector of [videoStream, audioStream]) {
+      if (!streamSelector.test(selector)) {
+        throw new ValidationError(
+          `invalid stream selector '${selector}'; expected e.g. '0:v:0'`,
+        );
+      }
+    }
+    this.assertMaxDuration(options.maxDuration);
+
+    const args = [
+      '-y',
+      '-i',
+      videoPath,
+      '-i',
+      audioPath,
+      '-map',
+      videoStream,
+      '-map',
+      audioStream,
+    ];
+    if (options.video && options.video !== 'copy') {
+      args.push(
+        ...this.getVideoCodecArgs(options.video),
+        ...this.getVideoFilterArgs(options.video),
+      );
+    } else {
+      args.push('-c:v', 'copy');
+    }
+    if (options.audio) args.push(...this.getAudioCodecArgs(options.audio));
+    if (options.shortest) args.push('-shortest');
+    if (options.maxDuration !== undefined) {
+      args.push('-t', options.maxDuration.toString());
+    }
+    args.push(...this.faststartArgs(outputPath, options.faststart));
+
+    return this.runFFmpegToFile(args, outputPath);
+  }
+
+  private assertMaxDuration(maxDuration: number | undefined): void {
+    if (
+      maxDuration !== undefined &&
+      !(Number.isFinite(maxDuration) && maxDuration > 0)
+    ) {
+      throw new ValidationError('maxDuration must be a positive number');
+    }
+  }
+
+  /**
    * Convert animated WEBP to MP4
    *
    * Uses sharp to extract frames from animated WEBP (which ffmpeg can't decode
@@ -923,47 +1047,85 @@ export class FFmpegProcessor implements VideoProcessor {
     outputPath: string,
     options: WebpConvertOptions = {},
   ): Promise<string> {
+    return this.convertAnimatedWebpWindowsToMp4File(
+      [{ webp, startFrame: options.startFrame }],
+      outputPath,
+      options,
+    );
+  }
+
+  /**
+   * Convert several animated WEBP windows into one continuous MP4 file at
+   * `outputPath`. Each window may drop its own leading frames (for example
+   * frames a generator re-renders from the previous window), so the overlap
+   * removal is frame-exact. `options.startFrame` is ignored; use
+   * `WebpWindow.startFrame`.
+   *
+   * @returns `outputPath`
+   */
+  async convertAnimatedWebpWindowsToMp4File(
+    windows: WebpWindow[],
+    outputPath: string,
+    options: WebpConvertOptions = {},
+  ): Promise<string> {
+    if (windows.length === 0) {
+      throw new ValidationError('at least one WEBP window is required');
+    }
     const fps = options.fps ?? 16;
-    const startFrame = options.startFrame ?? 0;
-    if (!Number.isInteger(startFrame) || startFrame < 0) {
-      throw new ValidationError('startFrame must be a non-negative integer');
+    for (const window of windows) {
+      const startFrame = window.startFrame ?? 0;
+      if (!Number.isInteger(startFrame) || startFrame < 0) {
+        throw new ValidationError('startFrame must be a non-negative integer');
+      }
     }
-    if (typeof webp === 'string') {
-      await this.assertDistinctPaths([webp], outputPath);
-    }
+    const inputs = windows.flatMap((w) =>
+      typeof w.webp === 'string' ? [w.webp] : [],
+    );
+    if (options.audio) inputs.push(options.audio.path);
+    await this.assertDistinctPaths(inputs, outputPath);
+    this.assertMaxDuration(options.audio?.maxDuration);
     const tempDir = this.createTempDir();
 
     try {
-      // Get frame count from animated WEBP metadata
-      const metadata = await sharp(webp, {
-        animated: true,
-        pages: -1,
-      }).metadata();
-      const pageHeight = metadata.pageHeight ?? metadata.height ?? 480;
-      const frameCount = metadata.pages ?? 1;
-
-      if (startFrame >= frameCount) {
-        throw new ValidationError(
-          `startFrame ${startFrame} is out of range for ${frameCount} frame(s)`,
-        );
+      const frameCounts: number[] = [];
+      for (const window of windows) {
+        const metadata = await sharp(window.webp, {
+          animated: true,
+          pages: -1,
+        }).metadata();
+        const frameCount = metadata.pages ?? 1;
+        const startFrame = window.startFrame ?? 0;
+        if (startFrame >= frameCount) {
+          throw new ValidationError(
+            `startFrame ${startFrame} is out of range for ${frameCount} frame(s)`,
+          );
+        }
+        frameCounts.push(frameCount);
       }
+      const total = windows.reduce(
+        (sum, w, i) => sum + frameCounts[i] - (w.startFrame ?? 0),
+        0,
+      );
+      const pad = Math.max(4, String(total).length);
 
       this.logger.debug('Extracting WEBP frames', {
-        frameCount,
-        startFrame,
-        width: metadata.width,
-        pageHeight,
+        windows: windows.length,
+        total,
       });
 
       // Extract each frame as PNG using sharp's page option
-      for (let i = startFrame; i < frameCount; i++) {
-        const frame = await sharp(webp, { page: i, pages: 1 }).png().toBuffer();
-
-        const framePath = join(
-          tempDir,
-          `frame_${String(i - startFrame + 1).padStart(4, '0')}.png`,
-        );
-        await writeFile(framePath, frame);
+      let number = 1;
+      for (const [w, window] of windows.entries()) {
+        for (let i = window.startFrame ?? 0; i < frameCounts[w]; i++) {
+          const frame = await sharp(window.webp, { page: i, pages: 1 })
+            .png()
+            .toBuffer();
+          await writeFile(
+            join(tempDir, `frame_${String(number).padStart(pad, '0')}.png`),
+            frame,
+          );
+          number += 1;
+        }
       }
 
       // Assemble frames into MP4 with ffmpeg
@@ -974,17 +1136,34 @@ export class FFmpegProcessor implements VideoProcessor {
         '-start_number',
         '1',
         '-i',
-        join(tempDir, 'frame_%04d.png'),
+        join(tempDir, `frame_%0${pad}d.png`),
       ];
+      if (options.audio) args.push('-i', options.audio.path);
+      if (options.audio) {
+        args.push('-map', '0:v:0', '-map', '1:a:0');
+      }
 
       // Video codec
       if (options.video) {
         args.push(
-          ...this.getVideoFilterArgs(options.video),
+          ...this.getVideoFilterArgs(options.video, undefined, undefined, true),
           ...this.getVideoCodecArgs(options.video),
         );
       } else {
         args.push('-c:v', 'libx264', '-pix_fmt', 'yuv420p');
+      }
+
+      if (options.outputFps !== undefined) {
+        args.push('-r', options.outputFps.toString());
+      }
+      if (options.audio) {
+        if (options.audio.codec) {
+          args.push(...this.getAudioCodecArgs(options.audio.codec));
+        }
+        if (options.audio.shortest) args.push('-shortest');
+        if (options.audio.maxDuration !== undefined) {
+          args.push('-t', options.audio.maxDuration.toString());
+        }
       }
 
       args.push(

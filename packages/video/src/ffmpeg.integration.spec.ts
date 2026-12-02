@@ -473,4 +473,236 @@ describe.skipIf(!available)('FFmpegProcessor (unmocked ffmpeg)', () => {
       ).rejects.toThrow(/out of range/);
     });
   });
+
+  describe('RGB frame colour conversion', () => {
+    /** 4 solid frames of 16x16: red, green, blue, mid grey */
+    const colours: Array<[number, number, number]> = [
+      [255, 0, 0],
+      [0, 255, 0],
+      [0, 0, 255],
+      [128, 128, 128],
+    ];
+
+    async function colourWebp(): Promise<string> {
+      const size = 16;
+      const raw = Buffer.alloc(size * size * colours.length * 4);
+      colours.forEach(([r, g, b], f) => {
+        for (let i = 0; i < size * size; i += 1) {
+          raw.set([r, g, b, 255], (f * size * size + i) * 4);
+        }
+      });
+      const path = join(dir, 'colours.webp');
+      await sharp(raw, {
+        raw: {
+          width: size,
+          height: size * colours.length,
+          channels: 4,
+          pageHeight: size,
+        },
+      })
+        .webp({ lossless: true, loop: 0, delay: colours.map(() => 100) })
+        .toFile(path);
+      return path;
+    }
+
+    /** Decode frames to RGB honouring the stream's own colour tags */
+    function decodeRgb(path: string): number[][] {
+      const stream = probe(path).streams.find(
+        (s: any) => s.codec_type === 'video',
+      );
+      const matrix = stream.color_space === 'bt709' ? 'bt709' : 'bt601';
+      const range = stream.color_range === 'pc' ? 'full' : 'limited';
+      const out = execFileSync(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-i',
+          path,
+          '-vf',
+          `scale=in_color_matrix=${matrix}:in_range=${range}:flags=accurate_rnd+full_chroma_int,format=rgb24`,
+          '-f',
+          'rawvideo',
+          '-',
+        ],
+        { maxBuffer: 1 << 24 },
+      );
+      return colours.map((_, f) => {
+        const o = (f * 16 * 16 + 8 * 16 + 8) * 3;
+        return [out[o], out[o + 1], out[o + 2]];
+      });
+    }
+
+    for (const range of ['tv', 'pc'] as const) {
+      it(`round-trips known RGB colours through BT.709 ${range} tags`, async () => {
+        const webp = await colourWebp();
+        const out = join(dir, `colours-${range}.mp4`);
+        await processor.convertAnimatedWebpToMp4File(webp, out, {
+          fps: 4,
+          video: {
+            codec: 'h264',
+            crf: 10,
+            colorPrimaries: 'bt709',
+            colorTrc: 'bt709',
+            colorspace: 'bt709',
+            colorRange: range,
+            threads: 1,
+          },
+        });
+        const stream = probe(out).streams.find(
+          (s: any) => s.codec_type === 'video',
+        );
+        expect(stream.color_space).toBe('bt709');
+        expect(stream.color_range).toBe(range);
+        const decoded = decodeRgb(out);
+        colours.forEach((expected, f) => {
+          expected.forEach((value, c) => {
+            expect(Math.abs(decoded[f][c] - value)).toBeLessThanOrEqual(6);
+          });
+        });
+      });
+    }
+  });
+
+  describe('muxAudioFile', () => {
+    const streams = (p: string) => probe(p).streams;
+
+    it('copies video, encodes audio, maps explicitly and ends at the longest stream', async () => {
+      const out = join(dir, 'mux.mp4');
+      expect(
+        await processor.muxAudioFile(source, narration, out, {
+          audio: { codec: 'aac', bitrate: '192k', sampleRate: 48000 },
+        }),
+      ).toBe(out);
+      const s = streams(out);
+      expect(s.map((x: any) => x.codec_type).sort()).toEqual([
+        'audio',
+        'video',
+      ]);
+      const a = s.find((x: any) => x.codec_type === 'audio');
+      expect(a.codec_name).toBe('aac');
+      expect(a.sample_rate).toBe('48000');
+      expect(s.find((x: any) => x.codec_type === 'video').codec_name).toBe(
+        'h264',
+      );
+      expectFaststart(await topLevelBoxes(out));
+    });
+
+    it('honours shortest and maxDuration', async () => {
+      const long = join(dir, 'mux-long.mp4');
+      await processor.muxAudioFile(source, narration, long, {
+        maxDuration: 1,
+      });
+      expect(Number(probe(long).format.duration)).toBeLessThan(1.3);
+      const short = join(dir, 'mux-short.mp4');
+      await processor.muxAudioFile(source, narration, short, {
+        shortest: true,
+      });
+      expect(Number(probe(short).format.duration)).toBeLessThan(2.3);
+    });
+
+    it('re-encodes video with explicit codec options', async () => {
+      const out = join(dir, 'mux-reencode.mp4');
+      await processor.muxAudioFile(source, narration, out, {
+        video: { codec: 'h264', gopSize: 10, threads: 1 },
+        faststart: false,
+      });
+      const boxes = await topLevelBoxes(out);
+      expect(boxes.indexOf('moov')).toBeGreaterThan(boxes.indexOf('mdat'));
+    });
+
+    it('rejects bad selectors, durations and aliased paths', async () => {
+      const out = join(dir, 'mux-bad.mp4');
+      await expect(
+        processor.muxAudioFile(source, narration, out, {
+          audioStream: '1:a:0;rm',
+        }),
+      ).rejects.toThrow(/stream selector/);
+      await expect(
+        processor.muxAudioFile(source, narration, out, { maxDuration: 0 }),
+      ).rejects.toThrow(/maxDuration/);
+      await expect(
+        processor.muxAudioFile(source, narration, source),
+      ).rejects.toThrow(/outputPath must differ/);
+    });
+  });
+
+  describe('transcode determinism and audio copy', () => {
+    it('threads: 1 gives byte-identical output across runs; audio copy keeps the stream', async () => {
+      const options = {
+        format: 'mp4' as const,
+        video: {
+          codec: 'h264' as const,
+          preset: 'veryfast' as const,
+          threads: 1,
+        },
+        audio: { codec: 'copy' as const },
+      };
+      const a = join(dir, 'det-a.mp4');
+      const b = join(dir, 'det-b.mp4');
+      await processor.transcodeFile(source, a, options);
+      await processor.transcodeFile(source, b, options);
+      expect((await readFile(a)).equals(await readFile(b))).toBe(true);
+      const audio = probe(a).streams.find((s: any) => s.codec_type === 'audio');
+      expect(audio.codec_name).toBe('aac');
+    });
+  });
+
+  describe('WebP to MP4 with audio, output fps and windows', () => {
+    async function animWebp(name: string, frames: number, base: number) {
+      const raw = Buffer.alloc(8 * 8 * frames * 4);
+      for (let f = 0; f < frames; f += 1) {
+        raw.fill(base + 20 * f, f * 8 * 8 * 4, (f + 1) * 8 * 8 * 4);
+      }
+      const path = join(dir, name);
+      await sharp(raw, {
+        raw: { width: 8, height: 8 * frames, channels: 4, pageHeight: 8 },
+      })
+        .webp({ loop: 0, delay: new Array(frames).fill(100) })
+        .toFile(path);
+      return path;
+    }
+    const frameCount = (p: string) =>
+      Number(
+        probe(p, ['-count_frames']).streams.find(
+          (s: any) => s.codec_type === 'video',
+        ).nb_read_frames,
+      );
+
+    it('muxes an audio input with codec and duration rules', async () => {
+      const webp = await animWebp('aud.webp', 4, 10);
+      const out = join(dir, 'webp-audio.mp4');
+      await processor.convertAnimatedWebpToMp4File(webp, out, {
+        fps: 4,
+        outputFps: 4,
+        audio: {
+          path: narration,
+          codec: { codec: 'aac', bitrate: '128k', sampleRate: 48000 },
+          shortest: true,
+        },
+      });
+      const s = probe(out).streams;
+      expect(s.map((x: any) => x.codec_type).sort()).toEqual([
+        'audio',
+        'video',
+      ]);
+      expect(Number(probe(out).format.duration)).toBeLessThan(1.5);
+      expectFaststart(await topLevelBoxes(out));
+    });
+
+    it('concatenates windows, skipping leading frames per window', async () => {
+      const w1 = await animWebp('w1.webp', 4, 10);
+      const w2 = await animWebp('w2.webp', 5, 100);
+      const out = join(dir, 'windows.mp4');
+      await processor.convertAnimatedWebpWindowsToMp4File(
+        [{ webp: w1 }, { webp: await readFile(w2), startFrame: 2 }],
+        out,
+        { fps: 4 },
+      );
+      expect(frameCount(out)).toBe(4 + 3);
+      await expect(
+        processor.convertAnimatedWebpWindowsToMp4File([], out),
+      ).rejects.toThrow(/at least one/);
+    });
+  });
 });

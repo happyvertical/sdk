@@ -102,9 +102,11 @@ export {
 export type {
   AudioCodecOptions,
   AudioMixOptions,
+  AudioTrackOptions,
   ComposeOptions,
   ExtractFrameOptions,
   LowerThirdConfig,
+  MuxAudioOptions,
   OutputOptions,
   OverlayConfig,
   OverlayPosition,
@@ -116,4 +118,5 @@ export type {
   VideoProcessor,
   VideoProcessorOptions,
   WebpConvertOptions,
+  WebpWindow,
 } from './types.js';

@@ -266,6 +266,8 @@ mixAudioFile(videoPath, audioPath, outputPath, options?: AudioMixOptions): Promi
 addOverlayFile(inputPath, overlay, outputPath, options?: OutputOptions): Promise<string>
 concatenateFiles(inputPaths, outputPath, options?: OutputOptions): Promise<string>
 convertAnimatedWebpToMp4File(webp: Buffer | string, outputPath, options?: WebpConvertOptions): Promise<string>
+convertAnimatedWebpWindowsToMp4File(windows: WebpWindow[], outputPath, options?: WebpConvertOptions): Promise<string>
+muxAudioFile(videoPath, audioPath, outputPath, options?: MuxAudioOptions): Promise<string>
 ```
 
 `WebpConvertOptions.startFrame` drops that many leading frames of the animation
@@ -305,6 +307,46 @@ await processor.transcodeFile('in.mov', 'out.mp4', {
     colorRange: 'tv',
   },
   audio: { codec: 'aac', sampleRate: 48000, channels: 2 },
+});
+```
+
+##### Deterministic output, muxing and WebP audio
+
+- `VideoCodecOptions.threads` sets the encoder thread count (`-threads`). Use
+  `threads: 1` when output must be reproducible; libx264 with several threads
+  (especially with VBV) is not reproducible run to run. `AudioCodecOptions.codec`
+  also accepts `'copy'`.
+- `muxAudioFile` muxes a video file with a separate audio file. Unlike
+  `mixAudioFile` the mapping, codecs and duration rules are explicit:
+  `videoStream` / `audioStream` (`-map`, default `0:v:0` / `1:a:0`), `video`
+  (`'copy'` by default, or `VideoCodecOptions` to re-encode), `audio`
+  (`AudioCodecOptions`), `shortest` (`-shortest`, off by default) and
+  `maxDuration` (`-t`).
+- `WebpConvertOptions.audio` (`{ path, codec?, shortest?, maxDuration? }`) muxes
+  an audio file into the WebP-to-MP4 output, and `outputFps` also sets `-r`.
+- `convertAnimatedWebpWindowsToMp4File` encodes several animated WebP windows
+  as one continuous video; each window's `startFrame` drops its own leading
+  frames (for example frames a generator re-renders from the previous window)
+  so overlap removal is frame-exact. `startFrame` must be smaller than the
+  window's frame count.
+- WebP frames are RGB. When `video.colorspace` and/or `video.colorRange` are
+  set, the frames are converted to the YUV `pixelFormat` with the matching
+  swscale matrix and range (`accurate_rnd+full_chroma_int`, or `scaleFlags`)
+  before the tags are applied, so the tags describe the pixels. Older FFmpeg
+  builds (for example 5.1) otherwise convert with BT.601 and only relabel the
+  frames, which shifts hue. Supported colorspaces: `bt709`, `bt470bg`,
+  `smpte170m`, `smpte240m`, `fcc`, `bt2020nc`; others throw.
+
+```typescript
+await processor.muxAudioFile('video.mp4', 'voice.wav', 'out.mp4', {
+  audio: { codec: 'aac', bitrate: '192k', sampleRate: 48000 },
+  maxDuration: 12,
+});
+
+await processor.convertAnimatedWebpToMp4File('anim.webp', 'out.mp4', {
+  fps: 24,
+  video: { codec: 'h264', colorspace: 'bt709', colorRange: 'tv', threads: 1 },
+  audio: { path: 'voice.wav', codec: { codec: 'aac' }, shortest: true },
 });
 ```
 
