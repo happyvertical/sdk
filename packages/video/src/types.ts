@@ -457,6 +457,12 @@ export interface VideoCodecOptions {
    * Color range VUI tag: 'tv' (limited) or 'pc' (full) (`-color_range`)
    */
   colorRange?: 'tv' | 'pc';
+
+  /**
+   * Encoder thread count (`-threads`). Set `1` for deterministic output from
+   * encoders such as libx264, whose multi-threaded output varies run to run.
+   */
+  threads?: number;
 }
 
 /**
@@ -466,7 +472,7 @@ export interface AudioCodecOptions {
   /**
    * Audio codec to use
    */
-  codec: 'aac' | 'mp3' | 'opus' | 'vorbis';
+  codec: 'aac' | 'mp3' | 'opus' | 'vorbis' | 'copy';
 
   /**
    * Bitrate (e.g., '128k', '192k')
@@ -670,6 +676,16 @@ export interface VideoProcessor {
   ): Promise<string>;
 
   /**
+   * Mux a video file with a separate audio file into `outputPath`.
+   */
+  muxAudioFile?(
+    videoPath: string,
+    audioPath: string,
+    outputPath: string,
+    options?: MuxAudioOptions,
+  ): Promise<string>;
+
+  /**
    * Concatenate video files (stream copy) into `outputPath`.
    */
   concatenateFiles?(
@@ -686,6 +702,15 @@ export interface VideoProcessor {
     outputPath: string,
     options?: WebpConvertOptions,
   ): Promise<string>;
+
+  /**
+   * Convert several animated WEBP windows into one MP4 file at `outputPath`.
+   */
+  convertAnimatedWebpWindowsToMp4File?(
+    windows: WebpWindow[],
+    outputPath: string,
+    options?: WebpConvertOptions,
+  ): Promise<string>;
 }
 
 /**
@@ -699,7 +724,12 @@ export interface WebpConvertOptions {
   fps?: number;
 
   /**
-   * Video codec options for the output
+   * Video codec options for the output.
+   *
+   * The animation frames are RGB. When `colorspace` and/or `colorRange` are
+   * set (and `pixelFormat` is a YUV format) the frames are converted with the
+   * matching matrix and range before tagging, so the tags describe the
+   * pixels.
    */
   video?: VideoCodecOptions;
 
@@ -711,6 +741,104 @@ export interface WebpConvertOptions {
 
   /**
    * Add `-movflags +faststart` to the MP4. Set `false` to opt out.
+   * @default true
+   */
+  faststart?: boolean;
+
+  /**
+   * Also set the output frame rate (`-r`) to this value.
+   */
+  outputFps?: number;
+
+  /**
+   * Audio file to mux with the video (maps `0:v:0` and `1:a:0`).
+   */
+  audio?: AudioTrackOptions;
+}
+
+/**
+ * One animated WEBP window for `convertAnimatedWebpWindowsToMp4File`.
+ */
+export interface WebpWindow {
+  /**
+   * Animated WEBP, as a Buffer or file path
+   */
+  webp: Buffer | string;
+
+  /**
+   * Drop this many leading frames of this window
+   * @default 0
+   */
+  startFrame?: number;
+}
+
+/**
+ * An audio file muxed alongside video.
+ */
+export interface AudioTrackOptions {
+  /**
+   * Path of the audio file (second ffmpeg input)
+   */
+  path: string;
+
+  /**
+   * Audio codec options. Omit to let ffmpeg pick the container default.
+   */
+  codec?: AudioCodecOptions;
+
+  /**
+   * End the output at the shortest stream (`-shortest`)
+   * @default false
+   */
+  shortest?: boolean;
+
+  /**
+   * Limit output duration in seconds (`-t`)
+   */
+  maxDuration?: number;
+}
+
+/**
+ * Options for `muxAudioFile`
+ */
+export interface MuxAudioOptions {
+  /**
+   * Video handling. `'copy'` copies the video stream bit-for-bit; codec
+   * options re-encode it.
+   * @default 'copy'
+   */
+  video?: 'copy' | VideoCodecOptions;
+
+  /**
+   * Audio codec options. Omit to let ffmpeg pick the container default.
+   */
+  audio?: AudioCodecOptions;
+
+  /**
+   * Video stream selector (`-map`), e.g. '0:v:0'
+   * @default '0:v:0'
+   */
+  videoStream?: string;
+
+  /**
+   * Audio stream selector (`-map`), e.g. '1:a:0'
+   * @default '1:a:0'
+   */
+  audioStream?: string;
+
+  /**
+   * End the output at the shortest stream (`-shortest`)
+   * @default false
+   */
+  shortest?: boolean;
+
+  /**
+   * Limit output duration in seconds (`-t`)
+   */
+  maxDuration?: number;
+
+  /**
+   * Add `-movflags +faststart` to mp4/m4v/mov output. Set `false` to opt out.
    * @default true
    */
   faststart?: boolean;

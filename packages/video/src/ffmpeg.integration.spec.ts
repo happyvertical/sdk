@@ -76,6 +76,31 @@ function probe(path: string, extraArgs: string[] = []): any {
   );
 }
 
+const requireFfmpeg = process.env.VIDEO_REQUIRE_FFMPEG === '1';
+
+/** CI lane (bookworm ffmpeg 5.1): a missing ffmpeg must fail, not skip. */
+/** Duration in seconds of the first stream of a type, from the container */
+function streamDuration(path: string, type: 'audio' | 'video'): number {
+  const stream = probe(path).streams.find((s: any) => s.codec_type === type);
+  expect(stream, `${type} stream present in ${path}`).toBeDefined();
+  return Number(stream.duration);
+}
+
+describe.runIf(requireFfmpeg)('required ffmpeg', () => {
+  it('is installed with ffprobe and libx264 at the expected version', () => {
+    expect(available).toBe(true);
+    const expected = process.env.VIDEO_EXPECT_FFMPEG_VERSION;
+    if (expected) {
+      const line = execFileSync('ffmpeg', ['-version'], {
+        encoding: 'utf8',
+      }).split('\n')[0];
+      expect(line).toMatch(
+        new RegExp(`^ffmpeg version ${expected.replace('.', '\\.')}[.-]`),
+      );
+    }
+  });
+});
+
 describe.skipIf(!available)('FFmpegProcessor (unmocked ffmpeg)', () => {
   let dir: string;
   let source: string; // 2s 64x64 h264 + aac, moov at end
@@ -265,26 +290,38 @@ describe.skipIf(!available)('FFmpegProcessor (unmocked ffmpeg)', () => {
       expect(a.channels).toBe(2);
       expectFaststart(await topLevelBoxes(out));
 
-      // Fixed GOP: keyframes every 12 frames, none from scene cuts
-      const frames = execFileSync(
-        'ffprobe',
-        [
-          '-v',
-          'error',
-          '-select_streams',
-          'v:0',
-          '-show_entries',
-          'frame=pict_type',
-          '-of',
-          'csv=p=0',
-          out,
-        ],
-        { encoding: 'utf8' },
-      )
-        .trim()
-        .split('\n');
+      // Fixed GOP: keyframes every 12 frames, none from scene cuts. Order by
+      // timestamp: older ffprobe lists frames in decode order, which shifts
+      // indices when B-frames are present.
+      const { frames } = JSON.parse(
+        execFileSync(
+          'ffprobe',
+          [
+            '-v',
+            'error',
+            '-select_streams',
+            'v:0',
+            '-show_entries',
+            'frame=best_effort_timestamp_time,pict_type',
+            '-of',
+            'json',
+            out,
+          ],
+          { encoding: 'utf8' },
+        ),
+      ) as {
+        frames: Array<{
+          best_effort_timestamp_time: string;
+          pict_type: string;
+        }>;
+      };
       const keyframes = frames
-        .map((t, i) => (t.startsWith('I') ? i : -1))
+        .sort(
+          (x, y) =>
+            Number(x.best_effort_timestamp_time) -
+            Number(y.best_effort_timestamp_time),
+        )
+        .map((f, i) => (f.pict_type === 'I' ? i : -1))
         .filter((i) => i >= 0);
       expect(keyframes).toEqual([0, 12, 24, 36, 48]);
 
@@ -471,6 +508,284 @@ describe.skipIf(!available)('FFmpegProcessor (unmocked ffmpeg)', () => {
           startFrame: 5,
         }),
       ).rejects.toThrow(/out of range/);
+    });
+  });
+
+  describe('RGB frame colour conversion', () => {
+    /** 4 solid frames of 16x16: red, green, blue, mid grey */
+    const colours: Array<[number, number, number]> = [
+      [255, 0, 0],
+      [0, 255, 0],
+      [0, 0, 255],
+      [128, 128, 128],
+    ];
+
+    async function colourWebp(): Promise<string> {
+      const size = 16;
+      const raw = Buffer.alloc(size * size * colours.length * 4);
+      colours.forEach(([r, g, b], f) => {
+        for (let i = 0; i < size * size; i += 1) {
+          raw.set([r, g, b, 255], (f * size * size + i) * 4);
+        }
+      });
+      const path = join(dir, 'colours.webp');
+      await sharp(raw, {
+        raw: {
+          width: size,
+          height: size * colours.length,
+          channels: 4,
+          pageHeight: size,
+        },
+      })
+        .webp({ lossless: true, loop: 0, delay: colours.map(() => 100) })
+        .toFile(path);
+      return path;
+    }
+
+    /** Decode frames to RGB honouring the stream's own colour tags */
+    function decodeRgb(path: string): number[][] {
+      const stream = probe(path).streams.find(
+        (s: any) => s.codec_type === 'video',
+      );
+      const matrix = stream.color_space === 'bt709' ? 'bt709' : 'bt601';
+      const range = stream.color_range === 'pc' ? 'full' : 'limited';
+      const out = execFileSync(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-i',
+          path,
+          '-vf',
+          `scale=in_color_matrix=${matrix}:in_range=${range}:flags=accurate_rnd+full_chroma_int,format=rgb24`,
+          '-f',
+          'rawvideo',
+          '-',
+        ],
+        { maxBuffer: 1 << 24 },
+      );
+      return colours.map((_, f) => {
+        const o = (f * 16 * 16 + 8 * 16 + 8) * 3;
+        return [out[o], out[o + 1], out[o + 2]];
+      });
+    }
+
+    for (const range of ['tv', 'pc'] as const) {
+      it(`round-trips known RGB colours through BT.709 ${range} tags`, async () => {
+        const webp = await colourWebp();
+        const out = join(dir, `colours-${range}.mp4`);
+        await processor.convertAnimatedWebpToMp4File(webp, out, {
+          fps: 4,
+          video: {
+            codec: 'h264',
+            crf: 10,
+            colorPrimaries: 'bt709',
+            colorTrc: 'bt709',
+            colorspace: 'bt709',
+            colorRange: range,
+            threads: 1,
+          },
+        });
+        const stream = probe(out).streams.find(
+          (s: any) => s.codec_type === 'video',
+        );
+        expect(stream.color_space).toBe('bt709');
+        expect(stream.color_range).toBe(range);
+        const decoded = decodeRgb(out);
+        colours.forEach((expected, f) => {
+          expected.forEach((value, c) => {
+            expect(Math.abs(decoded[f][c] - value)).toBeLessThanOrEqual(6);
+          });
+        });
+      });
+    }
+  });
+
+  describe('muxAudioFile', () => {
+    const streams = (p: string) => probe(p).streams;
+
+    it('copies video, encodes audio, maps explicitly and ends at the longest stream', async () => {
+      const out = join(dir, 'mux.mp4');
+      expect(
+        await processor.muxAudioFile(source, narration, out, {
+          audio: { codec: 'aac', bitrate: '192k', sampleRate: 48000 },
+        }),
+      ).toBe(out);
+      const s = streams(out);
+      expect(s.map((x: any) => x.codec_type).sort()).toEqual([
+        'audio',
+        'video',
+      ]);
+      const a = s.find((x: any) => x.codec_type === 'audio');
+      expect(a.codec_name).toBe('aac');
+      expect(a.sample_rate).toBe('48000');
+      expect(s.find((x: any) => x.codec_type === 'video').codec_name).toBe(
+        'h264',
+      );
+      expectFaststart(await topLevelBoxes(out));
+    });
+
+    it('honours shortest and maxDuration with both streams present', async () => {
+      const shortAudio = join(dir, 'short-audio.mp3');
+      ffmpeg(
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=330:duration=1',
+        '-c:a',
+        'libmp3lame',
+        shortAudio,
+      );
+      // Longest stream wins by default: 2s video + 1s audio
+      const longest = join(dir, 'mux-longest.mp4');
+      await processor.muxAudioFile(source, shortAudio, longest, {
+        audio: { codec: 'aac' },
+      });
+      expect(streamDuration(longest, 'video')).toBeGreaterThan(1.8);
+      expect(streamDuration(longest, 'audio')).toBeGreaterThan(0.8);
+      expect(Number(probe(longest).format.duration)).toBeGreaterThan(1.8);
+
+      // shortest ends both at the 1s audio, audio still present
+      const short = join(dir, 'mux-short.mp4');
+      await processor.muxAudioFile(source, shortAudio, short, {
+        audio: { codec: 'aac' },
+        shortest: true,
+      });
+      expect(streamDuration(short, 'audio')).toBeGreaterThan(0.8);
+      expect(streamDuration(short, 'audio')).toBeLessThan(1.3);
+      expect(streamDuration(short, 'video')).toBeLessThan(1.3);
+
+      // maxDuration cuts both streams at 1s, audio still present
+      const capped = join(dir, 'mux-capped.mp4');
+      await processor.muxAudioFile(source, narration, capped, {
+        audio: { codec: 'aac' },
+        maxDuration: 1,
+      });
+      expect(streamDuration(capped, 'audio')).toBeGreaterThan(0.8);
+      expect(streamDuration(capped, 'audio')).toBeLessThan(1.3);
+      expect(streamDuration(capped, 'video')).toBeGreaterThan(0.8);
+      expect(streamDuration(capped, 'video')).toBeLessThan(1.3);
+    });
+
+    it('re-encodes video with explicit codec options', async () => {
+      const out = join(dir, 'mux-reencode.mp4');
+      await processor.muxAudioFile(source, narration, out, {
+        video: { codec: 'h264', gopSize: 10, threads: 1 },
+        faststart: false,
+      });
+      const boxes = await topLevelBoxes(out);
+      expect(boxes.indexOf('moov')).toBeGreaterThan(boxes.indexOf('mdat'));
+    });
+
+    it('rejects bad selectors, durations and aliased paths', async () => {
+      const out = join(dir, 'mux-bad.mp4');
+      await expect(
+        processor.muxAudioFile(source, narration, out, {
+          audioStream: '1:a:0;rm',
+        }),
+      ).rejects.toThrow(/stream selector/);
+      await expect(
+        processor.muxAudioFile(source, narration, out, { maxDuration: 0 }),
+      ).rejects.toThrow(/maxDuration/);
+      await expect(
+        processor.muxAudioFile(source, narration, source),
+      ).rejects.toThrow(/outputPath must differ/);
+    });
+  });
+
+  describe('transcode determinism and audio copy', () => {
+    it('threads: 1 gives byte-identical output across runs; audio copy keeps the stream', async () => {
+      const options = {
+        format: 'mp4' as const,
+        video: {
+          codec: 'h264' as const,
+          preset: 'veryfast' as const,
+          threads: 1,
+        },
+        audio: { codec: 'copy' as const },
+      };
+      const a = join(dir, 'det-a.mp4');
+      const b = join(dir, 'det-b.mp4');
+      await processor.transcodeFile(source, a, options);
+      await processor.transcodeFile(source, b, options);
+      expect((await readFile(a)).equals(await readFile(b))).toBe(true);
+      const audio = probe(a).streams.find((s: any) => s.codec_type === 'audio');
+      expect(audio.codec_name).toBe('aac');
+    });
+  });
+
+  describe('WebP to MP4 with audio, output fps and windows', () => {
+    async function animWebp(name: string, frames: number, base: number) {
+      const raw = Buffer.alloc(8 * 8 * frames * 4);
+      for (let f = 0; f < frames; f += 1) {
+        raw.fill(base + 20 * f, f * 8 * 8 * 4, (f + 1) * 8 * 8 * 4);
+      }
+      const path = join(dir, name);
+      await sharp(raw, {
+        raw: { width: 8, height: 8 * frames, channels: 4, pageHeight: 8 },
+      })
+        .webp({ loop: 0, delay: new Array(frames).fill(100) })
+        .toFile(path);
+      return path;
+    }
+    const frameCount = (p: string) =>
+      Number(
+        probe(p, ['-count_frames']).streams.find(
+          (s: any) => s.codec_type === 'video',
+        ).nb_read_frames,
+      );
+
+    it('muxes an audio input with codec and duration rules', async () => {
+      const webp = await animWebp('aud.webp', 4, 10); // 1s of video at 4 fps
+      const longest = join(dir, 'webp-audio-longest.mp4');
+      await processor.convertAnimatedWebpToMp4File(webp, longest, {
+        fps: 4,
+        outputFps: 4,
+        audio: {
+          path: narration, // 2s
+          codec: { codec: 'aac', bitrate: '128k', sampleRate: 48000 },
+        },
+      });
+      expect(streamDuration(longest, 'video')).toBeLessThan(1.3);
+      expect(streamDuration(longest, 'audio')).toBeGreaterThan(1.8);
+      expect(
+        probe(longest).streams.find((x: any) => x.codec_type === 'audio')
+          .sample_rate,
+      ).toBe('48000');
+      expectFaststart(await topLevelBoxes(longest));
+
+      const shortest = join(dir, 'webp-audio-shortest.mp4');
+      await processor.convertAnimatedWebpToMp4File(webp, shortest, {
+        fps: 4,
+        audio: { path: narration, codec: { codec: 'aac' }, shortest: true },
+      });
+      expect(streamDuration(shortest, 'video')).toBeGreaterThan(0.8);
+      expect(streamDuration(shortest, 'audio')).toBeGreaterThan(0.8);
+      expect(streamDuration(shortest, 'audio')).toBeLessThan(1.4);
+
+      const capped = join(dir, 'webp-audio-capped.mp4');
+      await processor.convertAnimatedWebpToMp4File(webp, capped, {
+        fps: 4,
+        audio: { path: narration, codec: { codec: 'aac' }, maxDuration: 0.5 },
+      });
+      expect(streamDuration(capped, 'audio')).toBeGreaterThan(0.3);
+      expect(streamDuration(capped, 'audio')).toBeLessThan(0.8);
+      expect(streamDuration(capped, 'video')).toBeLessThan(0.8);
+    });
+
+    it('concatenates windows, skipping leading frames per window', async () => {
+      const w1 = await animWebp('w1.webp', 4, 10);
+      const w2 = await animWebp('w2.webp', 5, 100);
+      const out = join(dir, 'windows.mp4');
+      await processor.convertAnimatedWebpWindowsToMp4File(
+        [{ webp: w1 }, { webp: await readFile(w2), startFrame: 2 }],
+        out,
+        { fps: 4 },
+      );
+      expect(frameCount(out)).toBe(4 + 3);
+      await expect(
+        processor.convertAnimatedWebpWindowsToMp4File([], out),
+      ).rejects.toThrow(/at least one/);
     });
   });
 });

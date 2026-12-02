@@ -123,5 +123,200 @@ describe('video package', () => {
         await rm(tempRoot, { recursive: true, force: true });
       }
     });
+
+    describe('ffmpeg argument lists', () => {
+      async function capture(
+        run: (processor: FFmpegProcessor, out: string) => Promise<unknown>,
+      ): Promise<string[]> {
+        const root = await mkdtemp(join(tmpdir(), 'video-args-'));
+        try {
+          const processor = new FFmpegProcessor({ tempDir: root });
+          let captured: string[] = [];
+          (
+            processor as unknown as {
+              runFFmpeg: (args: string[]) => Promise<void>;
+            }
+          ).runFFmpeg = async (args) => {
+            captured = args;
+            await writeFile(args.at(-1) as string, 'x');
+          };
+          await writeFile(join(root, 'in.mp4'), 'x');
+          await writeFile(join(root, 'a.mp3'), 'x');
+          await run(processor, join(root, 'out.mp4'));
+          // Normalise the temp locations
+          return captured.map((a) =>
+            a
+              .replaceAll(root, '<root>')
+              .replace(/video-ffmpeg-[^/]+/, '<tmp>')
+              .replace(/\.[0-9a-f-]{36}\.partial/, '.<id>.partial'),
+          );
+        } finally {
+          await rm(root, { recursive: true, force: true });
+        }
+      }
+
+      it('keeps the default WEBP to MP4 argument list', async () => {
+        const webp = await createTwoFrameAnimatedWebp();
+        const args = await capture((p, out) =>
+          p.convertAnimatedWebpToMp4File(webp, out),
+        );
+        expect(args.slice(0, 6)).toEqual([
+          '-y',
+          '-framerate',
+          '16',
+          '-start_number',
+          '1',
+          '-i',
+        ]);
+        expect(args[6]).toMatch(/frame_%04d\.png$/);
+        expect(args.slice(7)).toEqual([
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          '-f',
+          'mp4',
+          '-movflags',
+          '+faststart',
+          '<root>/.out.mp4.<id>.partial.mp4',
+        ]);
+      });
+
+      it('converts RGB frames with the requested matrix and range before tagging', async () => {
+        const webp = await createTwoFrameAnimatedWebp();
+        const args = await capture((p, out) =>
+          p.convertAnimatedWebpToMp4File(webp, out, {
+            video: {
+              codec: 'h264',
+              colorspace: 'bt709',
+              colorPrimaries: 'bt709',
+              colorTrc: 'bt709',
+              colorRange: 'tv',
+            },
+          }),
+        );
+        expect(args[args.indexOf('-vf') + 1]).toBe(
+          'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv',
+        );
+      });
+
+      it('keeps tag-only behaviour for a colorspace swscale cannot produce from RGB', async () => {
+        const webp = await createTwoFrameAnimatedWebp();
+        const args = await capture((p, out) =>
+          p.convertAnimatedWebpToMp4File(webp, out, {
+            video: { codec: 'h264', colorspace: 'ycgco' },
+          }),
+        );
+        expect(args[args.indexOf('-vf') + 1]).toBe(
+          'setparams=colorspace=ycgco',
+        );
+      });
+
+      it('keeps the default transcode argument list and adds threads last in codec args', async () => {
+        const base = await capture((p, out) =>
+          p.transcodeFile(join(dirname(out), 'in.mp4'), out, {
+            format: 'mp4',
+            video: { codec: 'h264', crf: 20 },
+            audio: { codec: 'aac', bitrate: '128k' },
+          }),
+        );
+        expect(base.slice(0, 2)).toEqual(['-y', '-i']);
+        expect(base.slice(3)).toEqual([
+          '-c:v',
+          'libx264',
+          '-crf',
+          '20',
+          '-pix_fmt',
+          'yuv420p',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '128k',
+          '-f',
+          'mp4',
+          '-movflags',
+          '+faststart',
+          '<root>/.out.mp4.<id>.partial.mp4',
+        ]);
+        const threaded = await capture((p, out) =>
+          p.transcodeFile(join(dirname(out), 'in.mp4'), out, {
+            format: 'mp4',
+            video: { codec: 'h264', crf: 20, threads: 1 },
+          }),
+        );
+        expect(threaded).toContain('-threads');
+        expect(threaded[threaded.indexOf('-threads') + 1]).toBe('1');
+      });
+
+      it('never combines a per-stream frame limit with a mapped audio stream', async () => {
+        // On ffmpeg before 7, -frames:v with an audio stream closes all
+        // outputs when video reaches its limit, truncating the audio.
+        const webp = await createTwoFrameAnimatedWebp();
+        const lists = [
+          await capture((p, out) =>
+            p.convertAnimatedWebpToMp4File(webp, out, {
+              audio: {
+                path: join(dirname(out), 'a.mp3'),
+                shortest: true,
+                maxDuration: 1,
+              },
+            }),
+          ),
+          await capture((p, out) =>
+            p.muxAudioFile(
+              join(dirname(out), 'in.mp4'),
+              join(dirname(out), 'a.mp3'),
+              out,
+              { shortest: true, maxDuration: 1 },
+            ),
+          ),
+          await capture((p, out) =>
+            p.mixAudioFile(
+              join(dirname(out), 'in.mp4'),
+              join(dirname(out), 'a.mp3'),
+              out,
+            ),
+          ),
+        ];
+        for (const args of lists) {
+          expect(args).not.toContain('-frames:v');
+          expect(args).not.toContain('-vframes');
+        }
+      });
+
+      it('builds an explicit mux command', async () => {
+        const args = await capture((p, out) =>
+          p.muxAudioFile(
+            join(dirname(out), 'in.mp4'),
+            join(dirname(out), 'a.mp3'),
+            out,
+            {
+              audio: { codec: 'aac', bitrate: '192k', sampleRate: 48000 },
+              maxDuration: 5,
+            },
+          ),
+        );
+        expect(args.slice(3, 4)).toEqual(['-i']);
+        expect(args.slice(5)).toEqual([
+          '-map',
+          '0:v:0',
+          '-map',
+          '1:a:0',
+          '-c:v',
+          'copy',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '192k',
+          '-ar',
+          '48000',
+          '-t',
+          '5',
+          '-movflags',
+          '+faststart',
+          '<root>/.out.mp4.<id>.partial.mp4',
+        ]);
+      });
+    });
   });
 });

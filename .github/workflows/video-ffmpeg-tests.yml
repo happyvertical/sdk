@@ -1,0 +1,69 @@
+name: Video FFmpeg Tests
+
+# Runs the @happyvertical/video unmocked ffmpeg specs on Debian bookworm's
+# ffmpeg (5.1.x), the oldest build downstream production uses. ffmpeg 8 and 9
+# behave differently (swscale reads frame colour tags there), so a pass on a
+# developer machine or on the hosted runner image proves little about 5.1.
+
+on:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        description: 'Trusted caller-selected revision to validate'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  CHECKOUT_REF: ${{ inputs.checkout_ref || github.sha }}
+
+jobs:
+  ffmpeg:
+    name: Bookworm FFmpeg 5.1
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: node:24-bookworm-slim
+    env:
+      # The specs fail instead of skipping when ffmpeg is missing, and fail
+      # when ffmpeg is not the 5.1 series this job exists to cover.
+      VIDEO_REQUIRE_FFMPEG: '1'
+      VIDEO_EXPECT_FFMPEG_VERSION: '5.1'
+    steps:
+      - name: Install ffmpeg and git
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git ffmpeg
+          ffmpeg -version | head -n 1
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.CHECKOUT_REF }}
+      - name: Setup environment
+        uses: ./.github/actions/setup-environment
+        with:
+          install-deps: 'false'
+          github-packages-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install video package dependencies
+        run: pnpm install --frozen-lockfile --loglevel error --filter "@happyvertical/video..."
+      - name: Build video package dependencies
+        run: pnpm turbo run build --filter "@happyvertical/video^..."
+      - name: Run ffmpeg specs
+        working-directory: packages/video
+        run: |
+          ffmpeg -version | head -n 1
+          pnpm exec vitest --config ../../vitest.package.config.ts run \
+            --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/video-ffmpeg.json"
+      - name: Require that no spec was skipped
+        run: |
+          node <<'NODE'
+          const r = JSON.parse(
+            require('node:fs').readFileSync(`${process.env.RUNNER_TEMP}/video-ffmpeg.json`, 'utf8'),
+          );
+          console.log(`passed=${r.numPassedTests} failed=${r.numFailedTests} skipped=${r.numPendingTests} todo=${r.numTodoTests}`);
+          if (r.numPassedTests === 0 || r.numPendingTests > 0 || r.numFailedTests > 0) process.exit(1);
+          NODE
