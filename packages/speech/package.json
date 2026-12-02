@@ -18,6 +18,10 @@
       "import": "./dist/pcm.js",
       "types": "./dist/pcm.d.ts"
     },
+    "./captions": {
+      "import": "./dist/captions.js",
+      "types": "./dist/captions.d.ts"
+    },
     "./browser": {
       "import": "./dist/browser.js",
       "types": "./dist/browser.d.ts"

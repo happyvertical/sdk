@@ -10,6 +10,7 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs';
+import { builtinModules } from 'node:module';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -62,6 +63,39 @@ if (!reachableModules(localEntry).some(referencesPeer)) {
     `check-core-isolation: dist/local.js no longer references ${PEER}; update this check`,
   );
   process.exit(1);
+}
+
+const BARE_SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*)(["'])([^"'.][^"']*)\1/g;
+const BUILTINS = new Set(builtinModules);
+
+/** True when `source` imports a Node built-in (bare or `node:` prefixed). */
+function importsNodeBuiltin(source) {
+  for (const match of source.matchAll(BARE_SPECIFIER)) {
+    const specifier = match[2];
+    if (specifier.startsWith('node:')) return true;
+    const root = specifier.split('/')[0];
+    if (BUILTINS.has(specifier) || BUILTINS.has(root)) return true;
+  }
+  return false;
+}
+
+// The pure subpaths must stay free of Node built-ins so they run in browsers.
+for (const name of ['captions', 'pcm']) {
+  const entry = resolve(distDir, `${name}.js`);
+  if (!existsSync(entry)) {
+    console.error(`check-core-isolation: missing dist/${name}.js`);
+    process.exit(1);
+  }
+  const nodeImports = reachableModules(entry).filter((file) =>
+    importsNodeBuiltin(readFileSync(file, 'utf8')),
+  );
+  if (nodeImports.length > 0) {
+    console.error(
+      `check-core-isolation: ${name} reaches Node built-ins through:\n` +
+        nodeImports.map((file) => `  dist/${relative(distDir, file)}`).join('\n'),
+    );
+    process.exit(1);
+  }
 }
 
 console.log(`check-core-isolation: core entry does not reference ${PEER}`);
