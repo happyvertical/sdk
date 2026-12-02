@@ -1,6 +1,6 @@
 {
   "name": "@happyvertical/icalendar",
-  "version": "0.121.0",
+  "version": "0.122.0",
   "description": "Bounded RFC 5545 iCalendar parsing facade",
   "type": "module",
   "main": "./dist/index.js",

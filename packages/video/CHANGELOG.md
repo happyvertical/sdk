@@ -1,5 +1,17 @@
 # @happyvertical/video
 
+## 0.122.0
+
+### Minor Changes
+
+- 5fe403b: Fix colour tagging of RGB frames on the animated WebP path: when `colorspace` or `colorRange` is requested, frames are now converted with the matching swscale matrix and range before tagging, instead of only being relabelled (on ffmpeg 5.1 a `pc` range tag was written on limited-range pixels). Add `muxAudioFile`, `convertAnimatedWebpWindowsToMp4File`, `WebpConvertOptions.audio` / `outputFps`, `VideoCodecOptions.threads` and `AudioCodecOptions` codec `'copy'`. Existing defaults and argument lists are unchanged.
+
+### Patch Changes
+
+- @happyvertical/images@0.122.0
+- @happyvertical/logger@0.122.0
+- @happyvertical/utils@0.122.0
+
 ## 0.121.0
 
 ### Patch Changes
