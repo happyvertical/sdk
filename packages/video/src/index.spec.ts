@@ -200,15 +200,16 @@ describe('video package', () => {
         );
       });
 
-      it('rejects a colorspace swscale cannot produce from RGB', async () => {
+      it('keeps tag-only behaviour for a colorspace swscale cannot produce from RGB', async () => {
         const webp = await createTwoFrameAnimatedWebp();
-        await expect(
-          capture((p, out) =>
-            p.convertAnimatedWebpToMp4File(webp, out, {
-              video: { codec: 'h264', colorspace: 'gbr' },
-            }),
-          ),
-        ).rejects.toThrow(/cannot be used to convert RGB frames/);
+        const args = await capture((p, out) =>
+          p.convertAnimatedWebpToMp4File(webp, out, {
+            video: { codec: 'h264', colorspace: 'ycgco' },
+          }),
+        );
+        expect(args[args.indexOf('-vf') + 1]).toBe(
+          'setparams=colorspace=ycgco',
+        );
       });
 
       it('keeps the default transcode argument list and adds threads last in codec args', async () => {

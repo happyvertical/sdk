@@ -335,7 +335,8 @@ await processor.transcodeFile('in.mov', 'out.mp4', {
   before the tags are applied, so the tags describe the pixels. Older FFmpeg
   builds (for example 5.1) otherwise convert with BT.601 and only relabel the
   frames, which shifts hue. Supported colorspaces: `bt709`, `bt470bg`,
-  `smpte170m`, `smpte240m`, `fcc`, `bt2020nc`; others throw.
+  `smpte170m`, `smpte240m`, `fcc`, `bt2020nc`; for any other value the frames
+  keep the previous behaviour (default matrix, tag only) and a warning is logged.
 
 ```typescript
 await processor.muxAudioFile('video.mp4', 'voice.wav', 'out.mp4', {

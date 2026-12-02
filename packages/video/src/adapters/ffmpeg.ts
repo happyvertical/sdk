@@ -465,17 +465,18 @@ export class FFmpegProcessor implements VideoProcessor {
 
     if (rgbSource && (video?.colorspace || video?.colorRange)) {
       const pixelFormat = video.pixelFormat ?? 'yuv420p';
-      if (!RGB_PIXEL_FORMAT.test(pixelFormat)) {
+      const matrix = video.colorspace
+        ? SWSCALE_MATRICES[video.colorspace]
+        : undefined;
+      if (video.colorspace && !matrix) {
+        // Keep the previous tag-only behaviour for tags swscale cannot
+        // produce from RGB, rather than failing existing callers.
+        this.logger.warn(
+          `colorspace '${video.colorspace}' has no swscale matrix; RGB frames are converted with the default matrix and only tagged`,
+        );
+      } else if (!RGB_PIXEL_FORMAT.test(pixelFormat)) {
         const opts: string[] = [];
-        if (video.colorspace) {
-          const matrix = SWSCALE_MATRICES[video.colorspace];
-          if (!matrix) {
-            throw new ValidationError(
-              `colorspace '${video.colorspace}' cannot be used to convert RGB frames; use one of: ${Object.keys(SWSCALE_MATRICES).join(', ')}`,
-            );
-          }
-          opts.push(`out_color_matrix=${matrix}`);
-        }
+        if (matrix) opts.push(`out_color_matrix=${matrix}`);
         if (video.colorRange) opts.push(`out_range=${video.colorRange}`);
         opts.push(
           `flags=${video.scaleFlags ?? 'accurate_rnd+full_chroma_int'}`,
