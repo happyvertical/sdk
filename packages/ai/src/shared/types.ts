@@ -2398,7 +2398,12 @@ export interface BaseAIOptions {
 /**
  * OpenAI provider options
  */
+/** Explicit inference wire API; the default remains Chat Completions. */
+export type OpenAITransportAPI = 'chat-completions' | 'responses';
+
 export interface OpenAIOptions extends BaseAIOptions {
+  /** Use the stateless Responses API for chat/stream. Default: chat-completions. */
+  api?: OpenAITransportAPI;
   type?: 'openai';
   apiKey?: string;
   baseUrl?: string;
@@ -2485,6 +2490,8 @@ export interface LiteLLMOptions extends BaseAIOptions {
  * `/openai` and `/v1`, plus governance admin endpoints at `/api/governance/*`.
  */
 export interface BifrostOptions extends BaseAIOptions {
+  /** Explicit inference API. Responses requires a gateway endpoint supporting /responses. */
+  api?: OpenAITransportAPI;
   type: 'bifrost';
   apiKey?: string;
   baseUrl?: string;

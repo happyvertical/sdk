@@ -29,6 +29,7 @@ import type {
   VoiceListOptions,
 } from '../types';
 import { AIError } from '../types';
+import { sseFrames } from './sse';
 import { emitUsage } from './usage';
 
 const PROVIDER = 'chatgpt-plan';
@@ -298,37 +299,9 @@ async function responseError(
   });
 }
 
-function frameData(frame: string): string | undefined {
-  const values = frame
-    .split(/\r?\n/)
-    .filter((line) => line.startsWith('data:'))
-    .map((line) => line.slice(5).trimStart());
-  return values.length ? values.join('\n') : undefined;
-}
-
 async function* sse(body: ReadableStream<Uint8Array>): AsyncIterable<string> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done });
-      const frames = buffer.split(/\r?\n\r?\n/);
-      buffer = frames.pop() || '';
-      for (const frame of frames) {
-        const data = frameData(frame);
-        if (data !== undefined) yield data;
-      }
-      if (done) break;
-    }
-    if (buffer.trim()) {
-      const data = frameData(buffer);
-      if (data !== undefined) yield data;
-    }
-  } finally {
-    reader.releaseLock();
-  }
+  for await (const frame of sseFrames(body, { allowUnterminatedFrame: true }))
+    yield frame.data;
 }
 
 function validateOptions(options: ChatOptions): void {
