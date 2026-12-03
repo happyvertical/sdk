@@ -73,7 +73,208 @@ function sse(res: ServerResponse, events: unknown[]) {
   res.end(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''));
 }
 
+function reordered(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(reordered);
+  if (value && typeof value === 'object')
+    return Object.fromEntries(
+      Object.entries(value)
+        .reverse()
+        .map(([key, entry]) => [key, reordered(entry)]),
+    );
+  return value;
+}
+
 describe('Responses transport', () => {
+  it('accepts reordered object keys in done items and duplicate completed responses', async () => {
+    const item = {
+      type: 'function_call',
+      id: 'fc1',
+      call_id: 'call1',
+      name: 'lookup',
+      arguments: '{"a":1,"b":2}',
+      status: 'completed',
+    };
+    const terminal = response([item, text()]);
+    const usage = vi.fn();
+    const baseUrl = await server((_req, res) =>
+      sse(res, [
+        { type: 'response.output_item.done', item: reordered(item) },
+        { type: 'response.output_item.done', item },
+        { type: 'response.output_item.done', item: reordered(text()) },
+        { type: 'response.completed', response: terminal },
+        { type: 'response.completed', response: reordered(terminal) },
+      ]),
+    );
+    const ai = await getAI({
+      api: 'responses',
+      apiKey: 'key',
+      baseUrl,
+      onUsage: usage,
+    });
+    const reply = await ai.chat(messages, { stream: true });
+    expect(reply.content).toBe('hello');
+    expect(reply.toolCalls?.[0].function.arguments).toBe(item.arguments);
+    expect(usage).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    'argument string',
+    'array order',
+  ] as const)('retains exact %s comparison after reordered-key normalization', async (changed) => {
+    const item = {
+      type: 'function_call',
+      id: 'fc1',
+      call_id: 'call1',
+      name: 'lookup',
+      arguments: '{"a":1,"b":2}',
+      status: 'completed',
+    };
+    const terminal = response([item, text()]);
+    const duplicate =
+      changed === 'array order'
+        ? { ...terminal, output: [...terminal.output].reverse() }
+        : {
+            ...terminal,
+            output: [{ ...item, arguments: '{"b":2,"a":1}' }, text()],
+          };
+    const baseUrl = await server((_req, res) =>
+      sse(res, [
+        { type: 'response.completed', response: terminal },
+        { type: 'response.completed', response: duplicate },
+      ]),
+    );
+    const ai = await getAI({ api: 'responses', apiKey: 'key', baseUrl });
+    await expect(ai.chat(messages, { stream: true })).rejects.toMatchObject({
+      code: 'AI_INVALID_RESPONSE',
+    });
+  });
+
+  it.each([
+    'openai',
+    'bifrost',
+  ] as const)('%s preserves describeImage Chat Completions with Responses selected', async (type) => {
+    const paths: string[] = [];
+    const baseUrl = await server((req, res, body) => {
+      paths.push(req.url!);
+      if (req.url === '/v1/chat/completions') {
+        expect(body.messages[0].content).toEqual([
+          { type: 'text', text: 'Describe' },
+          {
+            type: 'image_url',
+            image_url: {
+              url: 'data:image/png;base64,aGVsbG8=',
+              detail: 'auto',
+            },
+          },
+        ]);
+        json(res, {
+          id: 'chat1',
+          model: 'gpt-test',
+          choices: [
+            {
+              message: { role: 'assistant', content: 'an image' },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+        });
+      } else json(res, response());
+    });
+    const ai = await getAI({
+      type,
+      api: 'responses',
+      apiKey: 'key',
+      baseUrl,
+      defaultModel: 'gpt-test',
+    });
+    expect(
+      await ai.describeImage('data:image/png;base64,aGVsbG8=', 'Describe'),
+    ).toBe('an image');
+    expect((await ai.chat(messages)).content).toBe('hello');
+    expect(await ai.message('hi')).toBe('hello');
+    expect((await ai.complete('hi')).content).toBe('hello');
+    expect(paths).toEqual([
+      '/v1/chat/completions',
+      '/v1/responses',
+      '/v1/responses',
+      '/v1/responses',
+    ]);
+  });
+
+  describe.each([
+    'openai',
+    'bifrost',
+  ] as const)('%s Responses continuation', (type) => {
+    it.each([
+      { provider: undefined, call: true },
+      { provider: undefined, call: { maxContinuations: 2 } },
+      { provider: true, call: undefined },
+      { provider: { maxContinuations: 2 }, call: undefined },
+      { provider: false, call: true },
+    ])('rejects enabled continueOnLength before inference: %j', async (setting) => {
+      const hit = vi.fn();
+      const baseUrl = await server((_req, res) => {
+        hit();
+        json(res, response());
+      });
+      const ai = await getAI({
+        type,
+        api: 'responses',
+        apiKey: 'key',
+        baseUrl,
+        defaultModel: 'gpt-test',
+        continueOnLength: setting.provider,
+      });
+      const options = { continueOnLength: setting.call };
+      await expect(ai.chat(messages, options)).rejects.toMatchObject({
+        code: 'AI_UNSUPPORTED_OPTION',
+      });
+      await expect(ai.message('hi', options)).rejects.toMatchObject({
+        code: 'AI_UNSUPPORTED_OPTION',
+      });
+      await expect(ai.complete('hi', options)).rejects.toMatchObject({
+        code: 'AI_UNSUPPORTED_OPTION',
+      });
+      await expect(
+        (async () => {
+          for await (const _ of ai.stream(messages, options)) {
+            /* consume */
+          }
+        })(),
+      ).rejects.toMatchObject({ code: 'AI_UNSUPPORTED_OPTION' });
+      expect(hit).not.toHaveBeenCalled();
+    });
+    it.each([
+      true,
+      { maxContinuations: 2 },
+    ])('allows false to override provider continuation %j', async (setting) => {
+      const paths: string[] = [];
+      const baseUrl = await server((req, res, body) => {
+        paths.push(req.url!);
+        if (body.stream)
+          sse(res, [{ type: 'response.completed', response: response() }]);
+        else json(res, response());
+      });
+      const ai = await getAI({
+        type,
+        api: 'responses',
+        apiKey: 'key',
+        baseUrl,
+        defaultModel: 'gpt-test',
+        continueOnLength: setting,
+      });
+      const options = { continueOnLength: false };
+      expect((await ai.chat(messages, options)).content).toBe('hello');
+      expect(await ai.message('hi', options)).toBe('hello');
+      expect((await ai.complete('hi', options)).content).toBe('hello');
+      const chunks: string[] = [];
+      for await (const chunk of ai.stream(messages, options))
+        chunks.push(chunk);
+      expect(chunks.join('')).toBe('hello');
+      expect(paths).toEqual(Array(4).fill('/v1/responses'));
+    });
+  });
+
   it('explicitly selects /responses through the public factory', async () => {
     let path: string | undefined;
     const baseUrl = await server((req, res) => {
@@ -900,6 +1101,11 @@ describe('Responses transport', () => {
   });
 
   it.each([
+    {
+      status: 'incomplete',
+      output: [text()],
+      incomplete_details: { reason: 'max_output_tokens' },
+    },
     { status: 'incomplete', output: [text()] },
     { status: 'failed', output: [text()] },
     {

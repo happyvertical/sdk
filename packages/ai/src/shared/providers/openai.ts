@@ -407,6 +407,13 @@ export class OpenAIProvider implements AIInterface {
         );
       return result;
     }
+    return this.chatCompletions(messages, options);
+  }
+
+  private async chatCompletions(
+    messages: AIMessage[],
+    options: ChatOptions = {},
+  ): Promise<AIResponse> {
     const startTime = Date.now();
     let controls: PreparedRequestControls | undefined;
     try {
@@ -810,7 +817,7 @@ export class OpenAIProvider implements AIInterface {
       controls = prepareRequestControls(this.options, options);
       const imageUrl = await this.imageToBase64(image, controls.signal);
 
-      const response = await this.chat(
+      const response = await this.chatCompletions(
         [
           {
             role: 'user',

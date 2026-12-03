@@ -97,6 +97,8 @@ its existing URL normalization: a root URL uses `/openai/responses`; an explicit
 ChatGPT plan OAuth. Every request sends `store: false` and the caller's full
 history, without retained response IDs or shared conversation state. Other
 operations (embeddings, images, models) keep their existing endpoints.
+`message()` and `complete()` use the selected chat transport. `describeImage()`
+always uses Chat Completions, including its image input support.
 
 Text, system/assistant history, function calls and text tool results are
 supported. `maxTokens` maps to `max_output_tokens`; explicit `temperature`,
@@ -109,7 +111,9 @@ are rejected. Sampling support still depends on the selected model.
 Unsupported content (including image/audio/file input and cache hints) and
 Chat Completions-only options (`n`, `stop`, penalties, `seed`,
 `chatTemplateKwargs`, `responseSchema`) throw `AI_UNSUPPORTED_OPTION` before
-inference. `stream()` yields text only and rejects tools; use `chat()` with
+inference. Enabled `continueOnLength` (per call or provider default) is also
+rejected before inference; per-call `false` overrides an enabled provider default.
+`stream()` yields text only and rejects tools; use `chat()` with
 `stream: true` or `onProgress` for streaming tool turns. Refusals return
 `finishReason: 'refusal'`. Failed/incomplete responses, premature stream endings,
 unknown semantic events and malformed tool arguments throw; partial tool calls

@@ -27,6 +27,24 @@ type RecordValue = Record<string, unknown>;
 function record(value: unknown): value is RecordValue {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
+/** JSON objects are unordered; arrays and primitive values remain exact. */
+function sameStructure(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (Array.isArray(left) && Array.isArray(right))
+    return (
+      left.length === right.length &&
+      left.every((value, index) => sameStructure(value, right[index]))
+    );
+  if (!record(left) || !record(right)) return false;
+  const keys = Object.keys(left);
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every(
+      (key) =>
+        Object.hasOwn(right, key) && sameStructure(left[key], right[key]),
+    )
+  );
+}
 function invalid(provider: string, code = 'AI_INVALID_RESPONSE'): never {
   // Never include raw upstream content, prompts or credentials in errors.
   throw new AIError(
@@ -365,9 +383,9 @@ class ResponseEvents {
   get reasoningText(): string {
     return [...this.reasoning.values()].join('');
   }
-  private items = new Map<string, string>();
+  private items = new Map<string, RecordValue>();
   private done = new Map<string, string>();
-  private terminal?: string;
+  private terminal?: RecordValue;
   result?: ReturnType<typeof normalize>;
   constructor(
     private provider: string,
@@ -379,7 +397,7 @@ class ResponseEvents {
     if (this.terminal) {
       if (
         type === 'response.completed' &&
-        JSON.stringify(raw.response) === this.terminal
+        sameStructure(raw.response, this.terminal)
       )
         return;
       invalid(this.provider);
@@ -444,10 +462,10 @@ class ResponseEvents {
         if (expectedArgs.get(key) !== value) invalid(this.provider);
       for (const [key, value] of this.items) {
         const found = output.find((item) => item.id === key);
-        if (!found || JSON.stringify(found) !== value) invalid(this.provider);
+        if (!found || !sameStructure(found, value)) invalid(this.provider);
       }
       this.result = result;
-      this.terminal = JSON.stringify(raw.response);
+      this.terminal = response;
       return;
     }
     if (
@@ -578,16 +596,14 @@ class ResponseEvents {
             : {}),
         };
         const prior = this.added.get(id);
-        if (prior && JSON.stringify(prior) !== JSON.stringify(descriptor))
-          invalid(this.provider);
+        if (prior && !sameStructure(prior, descriptor)) invalid(this.provider);
         this.added.set(id, descriptor);
       }
       if (type.endsWith('.done')) {
         if (raw.item.type === 'function_call') tool(raw.item, this.provider);
-        const encoded = JSON.stringify(raw.item);
-        if (this.items.has(id) && this.items.get(id) !== encoded)
+        if (this.items.has(id) && !sameStructure(this.items.get(id), raw.item))
           invalid(this.provider);
-        this.items.set(id, encoded);
+        this.items.set(id, raw.item);
       }
       return;
     }
@@ -637,6 +653,8 @@ export async function* responseEvents(
 ): AsyncGenerator<{ delta?: string; reply?: AIResponse }, void> {
   const start = Date.now();
   // Validate explicit unsupported semantics before normalisation injects defaults.
+  if (options.continueOnLength ?? providerOptions.continueOnLength)
+    invalid(provider, 'AI_UNSUPPORTED_OPTION');
   const base = request(messages, options, provider, model);
   const safe = normalizeChatOptions(providerOptions, options, provider, model);
   base.max_output_tokens = safe.maxTokens;
