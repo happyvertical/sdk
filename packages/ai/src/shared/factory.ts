@@ -31,7 +31,7 @@ import type {
   TypeSafeOptions,
   WebLLMOptions,
 } from './types';
-import { AI_PROVIDER_TYPES } from './types';
+import { AI_PROVIDER_TYPES, AIError } from './types';
 import { createUsagePartsAI } from './usage-parts';
 
 /**
@@ -282,6 +282,19 @@ export async function getAI(
   // Normalize 'model' field to 'defaultModel' for consistency
   if ('model' in options && !options.defaultModel) {
     (options as any).defaultModel = (options as any).model;
+  }
+
+  if (
+    'api' in options &&
+    options.api !== undefined &&
+    (!['chat-completions', 'responses'].includes(String(options.api)) ||
+      (options.type && !['openai', 'bifrost'].includes(options.type)))
+  ) {
+    throw new AIError(
+      'Unsupported inference API selection',
+      'AI_UNSUPPORTED_OPTION',
+      options.type,
+    );
   }
 
   options = normalizeBaseAIOptions(options as GetAIOptions);

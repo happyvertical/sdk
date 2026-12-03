@@ -9,12 +9,14 @@ import type {
   AIRateLimitOptions,
   AIResponseFormat,
 } from './types';
-import { AI_PROVIDER_TYPES } from './types';
+import { AI_PROVIDER_TYPES, AIError } from './types';
 
 /**
  * Common options for AI client configuration
  */
 export interface AIClientOptions {
+  /** Inference wire API for getAI() OpenAI/Bifrost providers. */
+  api?: import('./types').OpenAITransportAPI;
   /**
    * Type of AI client (e.g., 'openai')
    */
@@ -260,6 +262,12 @@ export class AIClient {
    * @param options - Client configuration options
    */
   constructor(options: AIClientOptions) {
+    if (options.api !== undefined && options.api !== 'chat-completions')
+      throw new AIError(
+        'Use getAI() for Responses transport',
+        'AI_UNSUPPORTED_OPTION',
+        options.type,
+      );
     this.options = options;
   }
 

@@ -301,6 +301,11 @@ export class BifrostProvider extends OpenAIProvider {
     messages: AIMessage[],
     options: ChatOptions = {},
   ): Promise<AIResponse> {
+    if (this.options.api === 'responses')
+      return super.chat(messages, {
+        ...options,
+        model: await this.resolveModel('chat', options.model),
+      });
     const safe = normalizeChatOptions(
       this.options,
       options,
@@ -317,6 +322,13 @@ export class BifrostProvider extends OpenAIProvider {
     messages: AIMessage[],
     options: ChatOptions = {},
   ): AsyncIterable<string> {
+    if (this.options.api === 'responses') {
+      yield* super.stream(messages, {
+        ...options,
+        model: await this.resolveModel('chat', options.model),
+      });
+      return;
+    }
     const safe = normalizeChatOptions(
       this.options,
       options,

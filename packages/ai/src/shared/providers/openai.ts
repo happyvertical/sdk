@@ -73,6 +73,7 @@ import {
 } from '../usage-parts';
 import { attemptRecorderFrom, shouldRetryConnection } from './connection-retry';
 import { loadedOpenAISdk, loadOpenAISdk } from './openai-sdk';
+import { responseEvents } from './responses';
 import {
   cacheUsageFields,
   countOf,
@@ -261,6 +262,7 @@ const OPENAI_PROFILE: OpenAICompatibleProfile = {
 };
 
 export interface OpenAICompatibleOptions extends BaseAIOptions {
+  api?: import('../types').OpenAITransportAPI;
   type?: string;
   apiKey?: string;
   baseUrl?: string;
@@ -319,6 +321,17 @@ export class OpenAIProvider implements AIInterface {
     options: OpenAICompatibleOptions,
     profile: OpenAICompatibleProfile = OPENAI_PROFILE,
   ) {
+    if (
+      options.api !== undefined &&
+      (!['chat-completions', 'responses'].includes(options.api) ||
+        !['openai', 'bifrost'].includes(profile.providerName))
+    ) {
+      throw new AIError(
+        'Unsupported inference API selection',
+        'AI_UNSUPPORTED_OPTION',
+        profile.providerName,
+      );
+    }
     this.profile = profile;
     this.options = normalizeBaseAIOptions({
       defaultModel: this.profile.defaultModel,
@@ -341,6 +354,8 @@ export class OpenAIProvider implements AIInterface {
       timeout: this.options.timeout,
       maxRetries: this.options.maxRetries,
       defaultHeaders: this.options.headers,
+      // SDK stream parse errors otherwise log the raw upstream payload.
+      ...(this.options.api === 'responses' ? { logLevel: 'off' as const } : {}),
     });
     return this.client;
   }
@@ -366,6 +381,36 @@ export class OpenAIProvider implements AIInterface {
    * ```
    */
   async chat(
+    messages: AIMessage[],
+    options: ChatOptions = {},
+  ): Promise<AIResponse> {
+    if (this.options.api === 'responses') {
+      let result: AIResponse | undefined;
+      for await (const event of responseEvents(
+        await this.getClient(),
+        this.options,
+        this.profile.providerName,
+        messages,
+        options,
+        options.model || this.options.defaultModel || this.profile.defaultModel,
+        options.stream === true || !!options.onProgress,
+        'chat',
+      )) {
+        if (event.delta !== undefined) options.onProgress?.(event.delta);
+        if (event.reply) result = event.reply;
+      }
+      if (!result)
+        throw new AIError(
+          'Missing Responses reply',
+          'AI_INVALID_RESPONSE',
+          this.profile.providerName,
+        );
+      return result;
+    }
+    return this.chatCompletions(messages, options);
+  }
+
+  private async chatCompletions(
     messages: AIMessage[],
     options: ChatOptions = {},
   ): Promise<AIResponse> {
@@ -772,7 +817,7 @@ export class OpenAIProvider implements AIInterface {
       controls = prepareRequestControls(this.options, options);
       const imageUrl = await this.imageToBase64(image, controls.signal);
 
-      const response = await this.chat(
+      const response = await this.chatCompletions(
         [
           {
             role: 'user',
@@ -1076,6 +1121,30 @@ export class OpenAIProvider implements AIInterface {
     messages: AIMessage[],
     options: ChatOptions = {},
   ): AsyncIterable<string> {
+    if (this.options.api === 'responses') {
+      if (options.tools?.length)
+        throw new AIError(
+          'stream() returns text only; use chat({stream:true}) for tools',
+          'AI_UNSUPPORTED_OPTION',
+          this.profile.providerName,
+        );
+      for await (const event of responseEvents(
+        await this.getClient(),
+        this.options,
+        this.profile.providerName,
+        messages,
+        options,
+        options.model || this.options.defaultModel || this.profile.defaultModel,
+        true,
+        'stream',
+      )) {
+        if (event.delta !== undefined) {
+          options.onProgress?.(event.delta);
+          yield event.delta;
+        }
+      }
+      return;
+    }
     const startTime = Date.now();
     let controls: PreparedRequestControls | undefined;
     // Delivered in `finally`, so a failed, aborted, or abandoned stream still

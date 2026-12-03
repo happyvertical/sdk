@@ -63,6 +63,80 @@ for await (const chunk of ai.stream([
 }
 ```
 
+## Explicit Responses API transport
+
+OpenAI and Bifrost default to Chat Completions. Select the Responses wire API
+explicitly with `getAI()` when your configured gateway supports it. Legacy
+`AIClient`/`OpenAIClient` constructors reject Responses selection and direct
+callers to `getAI()`:
+
+
+```typescript
+const ai = await getAI({
+  type: 'bifrost',
+  api: 'responses', // 'chat-completions' is the default
+  baseUrl: 'https://gateway.example/v1',
+  apiKey: process.env.BIFROST_VIRTUAL_KEY,
+  defaultModel: 'openai/gpt-5-mini',
+  headers: { 'x-tenant-id': tenantId },
+  onUsage: recordUsage,
+  usageTags: { tenantId },
+});
+
+// Tool calls are returned only after the entire response completes.
+const reply = await ai.chat(history, { tools, stream: true, onProgress });
+// Replay reply.toolCalls as assistant.tool_calls, then role:'tool' messages
+// with matching tool_call_id values when sending the next full history.
+```
+
+This uses the same configured URL, credentials and headers as Chat Completions;
+`/responses` is appended to the configured inference base URL. Bifrost keeps
+its existing URL normalization: a root URL uses `/openai/responses`; an explicit
+`/v1` base uses `/v1/responses`. Both are supported by Bifrost HTTP v2.2.6
+([pinned route definitions](https://github.com/maximhq/bifrost/blob/8b4fce4f1709d66f9208d02f50552da522535f9e/transports/bifrost-http/integrations/openai.go#L702)). It does not use
+ChatGPT plan OAuth. Every request sends `store: false` and the caller's full
+history, without retained response IDs or shared conversation state. Other
+operations (embeddings, images, models) keep their existing endpoints.
+`message()` and `complete()` use the selected chat transport. `describeImage()`
+always uses Chat Completions, including its image input support.
+
+Text, system/assistant history, function calls and text tool results are
+supported. `maxTokens` maps to `max_output_tokens`; explicit `temperature`,
+`topP`, `user`, `responseFormat`, function `tools` and `toolChoice` map to their
+Responses equivalents. Function tools use `strict: false` to preserve the
+existing JSON Schema contract. Reasoning effort is supported subject to the
+existing generation limits; reasoning token budgets and visible-thought options
+are rejected. Sampling support still depends on the selected model.
+
+Unsupported content (including image/audio/file input and cache hints) and
+Chat Completions-only options (`n`, `stop`, penalties, `seed`,
+`chatTemplateKwargs`, `responseSchema`) throw `AI_UNSUPPORTED_OPTION` before
+inference. Enabled `continueOnLength` (per call or provider default) is also
+rejected before inference after resolving the existing continuation rules.
+Tools, structured output and `maxContinuations: 0` disable continuation;
+per-call `false` overrides an enabled provider default. Invalid continuation
+limits retain `AI_LIMIT_INVALID`.
+`stream()` yields text only and rejects tools; use `chat()` with
+`stream: true` or `onProgress` for streaming tool turns. Refusals return
+`finishReason: 'refusal'`. Failed/incomplete responses, premature stream endings,
+unknown semantic events and malformed tool arguments throw; partial tool calls
+are never returned as successful results.
+
+Usage reports input/output/cache counters once with the existing usage tags and
+usage-part identity. Reasoning tokens remain included in output tokens because
+`TokenUsage` has no separate reasoning counter. Missing or malformed usage
+cannot become complete counted usage. Caller aborts and early stream consumer
+returns close the underlying response reader and abort the request.
+
+Streaming requests use the official OpenAI client's public
+[`responses.create(...).asResponse()` API](https://github.com/openai/openai-node#accessing-raw-response-data-eg-headers). The SDK's shared bounded SSE framing
+helper then feeds the Responses normalizer; this keeps decoding errors
+prompt-free and preserves named-event validation. Framing is shared with the
+plan provider; its OAuth, session and tool semantics remain separate. Frames
+are limited to 8 Mi characters, and Responses requires a terminated final
+frame and a completed response. No new HTTP transport or credential flow is
+introduced.
+
 ## Providers
 
 ```typescript
