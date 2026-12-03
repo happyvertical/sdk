@@ -1,5 +1,14 @@
 # @happyvertical/video
 
+## 0.122.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @happyvertical/utils@0.122.1
+  - @happyvertical/logger@0.122.1
+  - @happyvertical/images@0.122.1
+
 ## 0.122.0
 
 ### Minor Changes

@@ -1,5 +1,13 @@
 # @happyvertical/utils
 
+## 0.122.1
+
+### Patch Changes
+
+- ### Features
+
+  - add explicit Responses transport (#1617) (ai)
+
 ## 0.122.0
 
 ## 0.121.0
