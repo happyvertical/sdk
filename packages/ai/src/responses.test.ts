@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AIClient, OpenAIClient } from './shared/client';
 import { getAI } from './shared/factory';
 import { OpenAIProvider } from './shared/providers/openai';
-import type { AIMessage } from './shared/types';
+import type { AIMessage, ChatOptions } from './shared/types';
 
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -244,6 +244,67 @@ describe('Responses transport', () => {
       ).rejects.toMatchObject({ code: 'AI_UNSUPPORTED_OPTION' });
       expect(hit).not.toHaveBeenCalled();
     });
+    it.each<ChatOptions>([
+      {
+        tools: [
+          {
+            type: 'function',
+            function: {
+              name: 'lookup',
+              parameters: { type: 'object', properties: {} },
+            },
+          },
+        ],
+      },
+      { responseFormat: { type: 'json_object' } },
+      {
+        responseFormat: {
+          type: 'json_schema',
+          json_schema: {
+            name: 'answer',
+            schema: { type: 'object', properties: {} },
+          },
+        },
+      },
+      { continueOnLength: { maxContinuations: 0 } },
+    ])('allows resolved no-op continuation: %j', async (options) => {
+      const hit = vi.fn();
+      const baseUrl = await server((_req, res) => {
+        hit();
+        json(res, response());
+      });
+      const ai = await getAI({
+        type,
+        api: 'responses',
+        apiKey: 'key',
+        baseUrl,
+        defaultModel: 'gpt-test',
+        continueOnLength: true,
+      });
+      expect((await ai.chat(messages, options)).content).toBe('hello');
+      expect(hit).toHaveBeenCalledTimes(1);
+    });
+
+    it('retains unsupported responseSchema with a no-op continuation default', async () => {
+      const hit = vi.fn();
+      const baseUrl = await server((_req, res) => {
+        hit();
+        json(res, response());
+      });
+      const ai = await getAI({
+        type,
+        api: 'responses',
+        apiKey: 'key',
+        baseUrl,
+        defaultModel: 'gpt-test',
+        continueOnLength: true,
+      });
+      await expect(
+        ai.chat(messages, { responseSchema: '{}' }),
+      ).rejects.toMatchObject({ code: 'AI_UNSUPPORTED_OPTION' });
+      expect(hit).not.toHaveBeenCalled();
+    });
+
     it.each([
       true,
       { maxContinuations: 2 },
@@ -273,6 +334,40 @@ describe('Responses transport', () => {
       expect(chunks.join('')).toBe('hello');
       expect(paths).toEqual(Array(4).fill('/v1/responses'));
     });
+  });
+
+  it.each([
+    -1,
+    Number.POSITIVE_INFINITY,
+    Number.NaN,
+  ])('retains invalid continuation limit errors before inference: %s', async (maxContinuations) => {
+    const hit = vi.fn();
+    const baseUrl = await server((_req, res) => {
+      hit();
+      json(res, response());
+    });
+    // Direct adapter also preserves the contract without the factory's continuation wrapper.
+    for (const providerDefault of [false, true]) {
+      const setting = { maxContinuations };
+      const ai = new OpenAIProvider({
+        api: 'responses',
+        apiKey: 'key',
+        baseUrl,
+        continueOnLength: providerDefault ? setting : undefined,
+      });
+      const options = providerDefault ? {} : { continueOnLength: setting };
+      await expect(ai.chat(messages, options)).rejects.toMatchObject({
+        code: 'AI_LIMIT_INVALID',
+      });
+      await expect(
+        (async () => {
+          for await (const _ of ai.stream(messages, options)) {
+            /* consume */
+          }
+        })(),
+      ).rejects.toMatchObject({ code: 'AI_LIMIT_INVALID' });
+    }
+    expect(hit).not.toHaveBeenCalled();
   });
 
   it('explicitly selects /responses through the public factory', async () => {

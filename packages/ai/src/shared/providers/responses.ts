@@ -1,5 +1,6 @@
 /** Stateless Responses transport. OAuth/session acquisition belongs to chatgpt-plan. */
 import type OpenAI from 'openai';
+import { resolveContinuation } from '../continuation';
 import { rateLimitErrorFrom } from '../rate-limit';
 import { reportReasoning } from '../reasoning';
 import { normalizeChatOptions, prepareRequestControls } from '../safety';
@@ -653,7 +654,7 @@ export async function* responseEvents(
 ): AsyncGenerator<{ delta?: string; reply?: AIResponse }, void> {
   const start = Date.now();
   // Validate explicit unsupported semantics before normalisation injects defaults.
-  if (options.continueOnLength ?? providerOptions.continueOnLength)
+  if (resolveContinuation(providerOptions, options))
     invalid(provider, 'AI_UNSUPPORTED_OPTION');
   const base = request(messages, options, provider, model);
   const safe = normalizeChatOptions(providerOptions, options, provider, model);

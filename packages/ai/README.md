@@ -112,7 +112,10 @@ Unsupported content (including image/audio/file input and cache hints) and
 Chat Completions-only options (`n`, `stop`, penalties, `seed`,
 `chatTemplateKwargs`, `responseSchema`) throw `AI_UNSUPPORTED_OPTION` before
 inference. Enabled `continueOnLength` (per call or provider default) is also
-rejected before inference; per-call `false` overrides an enabled provider default.
+rejected before inference after resolving the existing continuation rules.
+Tools, structured output and `maxContinuations: 0` disable continuation;
+per-call `false` overrides an enabled provider default. Invalid continuation
+limits retain `AI_LIMIT_INVALID`.
 `stream()` yields text only and rejects tools; use `chat()` with
 `stream: true` or `onProgress` for streaming tool turns. Refusals return
 `finishReason: 'refusal'`. Failed/incomplete responses, premature stream endings,
