@@ -9,7 +9,8 @@ export type ForgeErrorCode =
   | 'PROVIDER_ERROR'
   | 'RATE_LIMITED'
   | 'SIGNATURE_INVALID'
-  | 'TRANSPORT_ERROR';
+  | 'TRANSPORT_ERROR'
+  | 'UNSUPPORTED';
 
 export class ForgeError extends Error {
   readonly provider?: ForgeProvider;
