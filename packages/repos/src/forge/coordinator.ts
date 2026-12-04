@@ -220,6 +220,14 @@ interface KeyState {
   inflight: Set<Refresh>;
   /** Sequence of the newest committed read; cache entries must match it. */
   committedSeq?: number;
+  /**
+   * Start sequence of the newest read that finished, successfully or not.
+   * Monotonic and never cleared: a read that began earlier can never commit or
+   * be served, so a newer failure fences older in-flight reads.
+   */
+  fenceSeq: number;
+  /** The failure that set `fenceSeq`, if the newest finished read failed. */
+  lastFailure?: { seq: number; upstream: ForgeUpstreamBlocker; detail: string };
   previous?: {
     headSha: string;
     startSeq: number;
@@ -528,6 +536,9 @@ export class ForgeReadinessCoordinator {
   readonly #keys = new Map<string, KeyState>();
   readonly #deliveries = new Set<string>();
   readonly #backoff = new Map<string, number>();
+  /** Sequence of the latest `forget` per scope, kept while requests are active. */
+  readonly #revokedAt = new Map<string, number>();
+  #active = 0;
 
   constructor(options: ForgeReadinessCoordinatorOptions = {}) {
     this.#now = options.now ?? Date.now;
@@ -562,8 +573,25 @@ export class ForgeReadinessCoordinator {
     request: ForgePullRequestStatusRequest,
   ): Promise<ForgePullRequestSnapshot> {
     const ctx = this.#validate(request);
+    this.#active++;
+    try {
+      return await this.#getStatus(ctx, request.refresh === true);
+    } finally {
+      this.#active--;
+      if (this.#active === 0) this.#revokedAt.clear();
+    }
+  }
+
+  async #getStatus(
+    ctx: Context,
+    forced: boolean,
+  ): Promise<ForgePullRequestSnapshot> {
     const requestSeq = this.#next();
-    const freshAfter = request.refresh === true ? requestSeq : undefined;
+    const revoked = () =>
+      (this.#revokedAt.get(ctx.scope) ?? 0) > requestSeq
+        ? this.#failure(ctx, ...this.#revokedParts())
+        : undefined;
+    const freshAfter = forced ? requestSeq : undefined;
     let mustRegister = false;
     let headRetried = false;
     let attempts = 0;
@@ -580,6 +608,8 @@ export class ForgeReadinessCoordinator {
 
       if (!mustRegister) {
         const read = await this.#readCache(ctx);
+        const revokedDuringRead = revoked();
+        if (revokedDuringRead) return revokedDuringRead;
         // A forced read only accepts a provider read that began after the call.
         const cached =
           read !== undefined &&
@@ -605,8 +635,16 @@ export class ForgeReadinessCoordinator {
 
       const refresh = this.#joinOrStart(ctx, freshAfter, mustRegister);
       const outcome = await refresh.promise;
+      const revokedDuringRefresh = revoked();
+      if (revokedDuringRefresh) return revokedDuringRefresh;
       if (outcome.kind === 'failed') {
         return this.#failure(ctx, outcome.upstream, outcome.detail);
+      }
+      if (outcome.kind === 'ok' && !this.#stillValid(ctx, outcome)) {
+        // A newer read failed after this one began: report that failure
+        // instead of serving older facts or hammering a failing provider.
+        const failure = this.#fenceFailure(ctx, outcome.revision.sequence);
+        if (failure) return failure;
       }
       if (outcome.kind === 'stale' || !this.#stillValid(ctx, outcome)) {
         attempts++;
@@ -719,6 +757,9 @@ export class ForgeReadinessCoordinator {
    */
   async forget(authorizationScope: string): Promise<void> {
     const deletes: Promise<unknown>[] = [];
+    if (this.#active > 0) {
+      this.#revokedAt.set(authorizationScope, this.#next());
+    }
     for (const [key, state] of this.#keys) {
       if (state.ctx.scope !== authorizationScope) continue;
       state.revoked = true;
@@ -829,6 +870,7 @@ export class ForgeReadinessCoordinator {
       cacheKey,
       inflight: new Set(),
       revoked: false,
+      fenceSeq: 0,
     };
     this.#keys.set(ctx.key, state);
     if (this.#keys.size > this.#maxEntries) {
@@ -914,6 +956,7 @@ export class ForgeReadinessCoordinator {
   ): boolean {
     const state = this.#keys.get(ctx.key);
     if (state === undefined || state.revoked) return false;
+    if (outcome.revision.sequence < state.fenceSeq) return false;
     if (
       state.committedSeq !== undefined &&
       state.committedSeq > outcome.revision.sequence
@@ -992,15 +1035,14 @@ export class ForgeReadinessCoordinator {
     if (state.revoked) return this.#revoked();
     const backoff = this.#backoffUntil(ctx);
     if (backoff !== undefined) {
-      return {
-        kind: 'failed',
+      return this.#fail(state, this.#next(), {
         upstream: {
           code: 'upstream_rate_limited',
           retryable: true,
           retryAt: backoff,
         },
         detail: `provider rate limit until ${backoff.toISOString()}`,
-      };
+      });
     }
     refresh.begun = true;
     refresh.registeredHeads = new Set(refresh.pendingHeads);
@@ -1043,13 +1085,11 @@ export class ForgeReadinessCoordinator {
     }
 
     if (!result.ok) {
-      this.#dropCommitted(state, startSeq);
       if (result.timedOut) {
-        return {
-          kind: 'failed',
+        return this.#fail(state, startSeq, {
           upstream: { code: 'refresh_timeout', retryable: true },
           detail: `provider read exceeded ${this.#timeoutMs}ms`,
-        };
+        });
       }
       const mapped = upstreamFromError(
         result.error,
@@ -1074,20 +1114,25 @@ export class ForgeReadinessCoordinator {
           ),
         );
       }
-      return { kind: 'failed', ...mapped };
+      return this.#fail(state, startSeq, mapped);
     }
 
     const facts = result.facts;
     const identityProblem = this.#identityProblem(ctx, facts);
     if (identityProblem !== undefined) {
-      this.#dropCommitted(state, startSeq);
-      return {
-        kind: 'failed',
+      return this.#fail(state, startSeq, {
         upstream: { code: 'upstream_invalid_response', retryable: false },
         detail: identityProblem,
-      };
+      });
     }
 
+    if (startSeq < state.fenceSeq) {
+      // A newer read already finished. If it failed, so does this one.
+      const failure = state.lastFailure;
+      return failure !== undefined && failure.seq === state.fenceSeq
+        ? { kind: 'failed', upstream: failure.upstream, detail: failure.detail }
+        : { kind: 'stale' };
+    }
     const ids = factIds(ctx.prNumber, facts);
     if (this.#hints.max(ctx.provider, ctx.repoKey, ids) > startSeq) {
       return { kind: 'stale' };
@@ -1121,6 +1166,11 @@ export class ForgeReadinessCoordinator {
     } catch {
       // Cache errors only cost a future miss.
     }
+    if (state.revoked || this.#keys.get(ctx.key) !== state) {
+      // Revoked or evicted while writing: never leave the entry behind.
+      await this.#safeDelete(state.cacheKey);
+      return state.revoked ? this.#revoked() : { kind: 'stale' };
+    }
     return {
       kind: 'ok',
       facts,
@@ -1129,19 +1179,54 @@ export class ForgeReadinessCoordinator {
     };
   }
 
-  #revoked(): Outcome {
-    return {
-      kind: 'failed',
-      upstream: { code: 'authorization_revoked', retryable: false },
-      detail: 'authorization scope was revoked during the read',
-    };
+  #revokedParts(): [ForgeUpstreamBlocker, string] {
+    return [
+      { code: 'authorization_revoked', retryable: false },
+      'authorization scope was revoked during the read',
+    ];
   }
 
-  #dropCommitted(state: KeyState, startSeq: number): void {
-    if (state.committedSeq === undefined || state.committedSeq < startSeq) {
+  #revoked(): Outcome {
+    const [upstream, detail] = this.#revokedParts();
+    return { kind: 'failed', upstream, detail };
+  }
+
+  /**
+   * Records a failed read: advances the fence so no earlier read can commit or
+   * be served, and drops the committed entry unless a newer read committed it.
+   */
+  #fail(
+    state: KeyState,
+    seq: number,
+    failure: { upstream: ForgeUpstreamBlocker; detail: string },
+  ): Outcome {
+    if (seq >= state.fenceSeq) {
+      state.fenceSeq = seq;
+      state.lastFailure = { seq, ...failure };
+    }
+    if (state.committedSeq === undefined || state.committedSeq < seq) {
       state.committedSeq = undefined;
       void this.#safeDelete(state.cacheKey);
     }
+    return { kind: 'failed', ...failure };
+  }
+
+  /** The failure that fenced a read begun at `seq`, if a failure did. */
+  #fenceFailure(
+    ctx: Context,
+    seq: number,
+  ): ForgePullRequestSnapshot | undefined {
+    const state = this.#keys.get(ctx.key);
+    const failure = state?.lastFailure;
+    if (
+      state === undefined ||
+      failure === undefined ||
+      seq >= state.fenceSeq ||
+      failure.seq !== state.fenceSeq
+    ) {
+      return undefined;
+    }
+    return this.#failure(ctx, failure.upstream, failure.detail);
   }
 
   #identityProblem(
@@ -1189,6 +1274,7 @@ export class ForgeReadinessCoordinator {
       }
     }
     state.committedSeq = startSeq;
+    state.fenceSeq = Math.max(state.fenceSeq, startSeq);
     state.previous = isText(pr.headSha)
       ? {
           headSha: pr.headSha,

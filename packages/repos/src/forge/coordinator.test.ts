@@ -714,3 +714,188 @@ describe('ForgeReadinessCoordinator upstream failures', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe('ForgeReadinessCoordinator failure fencing', () => {
+  const failures: [string, (call: Pending) => void][] = [
+    [
+      'authentication failure',
+      (c) => c.reject(new ForgeError('no', 'AUTHENTICATION_FAILED')),
+    ],
+    ['not found', (c) => c.reject(new ForgeError('no', 'NOT_FOUND'))],
+    [
+      'rate limit',
+      (c) =>
+        c.reject(
+          new ForgeError('slow', 'RATE_LIMITED', {
+            rateLimit: { retryAfterMs: 60_000 },
+          }),
+        ),
+    ],
+    [
+      'provider 5xx',
+      (c) =>
+        c.reject(
+          new ForgeError('boom', 'PROVIDER_ERROR', {
+            status: 502,
+            retryable: true,
+          }),
+        ),
+    ],
+    [
+      'transport error',
+      (c) => c.reject(new ForgeError('down', 'TRANSPORT_ERROR')),
+    ],
+    [
+      'identity mismatch',
+      (c) => c.resolve(facts(A, { repository: 'acme/other' })),
+    ],
+  ];
+
+  it.each(
+    failures,
+  )('a newer failed read (%s) fences an older in-flight read', async (_name, fail) => {
+    const coordinator = new ForgeReadinessCoordinator();
+    const source = controlledSource();
+    const slow = coordinator.getPullRequestStatus(request(source));
+    await flush();
+    const forced = coordinator.getPullRequestStatus({
+      ...request(source),
+      refresh: true,
+    });
+    await flush();
+    expect(source.calls).toHaveLength(2);
+    fail(source.calls[1] as Pending);
+    expect((await forced).readyToMerge).toBe(false);
+    // The older read now answers "ready"; it must not be served or cached.
+    source.calls[0]?.resolve(facts(A));
+    const old = await slow;
+    expect(old.readyToMerge).toBe(false);
+    expect(old.upstream).toBeDefined();
+    const later = coordinator.getPullRequestStatus(request(source));
+    await flush();
+    if (source.calls.length === 3) source.calls[2]?.resolve(facts(B));
+    const snapshot = await later;
+    expect(snapshot.headSha).not.toBe(A);
+    expect(source.calls.length).toBeLessThanOrEqual(3);
+  });
+
+  it('R1 (A) cannot commit over R2 (B) after R3 fails', async () => {
+    const coordinator = new ForgeReadinessCoordinator();
+    const source = controlledSource();
+    const r1 = coordinator.getPullRequestStatus(request(source));
+    await flush();
+    const r2 = coordinator.getPullRequestStatus({
+      ...request(source),
+      refresh: true,
+    });
+    await flush();
+    source.calls[1]?.resolve(facts(B));
+    expect((await r2).headSha).toBe(B);
+    const r3 = coordinator.getPullRequestStatus({
+      ...request(source),
+      refresh: true,
+    });
+    await flush();
+    source.calls[2]?.reject(
+      new ForgeError('boom', 'PROVIDER_ERROR', { status: 503 }),
+    );
+    expect((await r3).readyToMerge).toBe(false);
+    source.calls[0]?.resolve(facts(A));
+    const old = await r1;
+    expect(old.readyToMerge).toBe(false);
+    expect(old.headSha).toBeUndefined();
+    const next = coordinator.getPullRequestStatus(request(source));
+    await flush();
+    expect(source.calls).toHaveLength(4);
+    source.calls[3]?.resolve(facts(B));
+    const snapshot = await next;
+    // Continuity is measured against B, never the regressed A.
+    expect(snapshot.revision?.previousHeadSha).toBe(B);
+    expect(snapshot.revision?.headContinuity).toBe('no_change_observed');
+  });
+});
+
+describe('ForgeReadinessCoordinator revocation during cache I/O', () => {
+  function gatedCache() {
+    const store = new Map<string, unknown>();
+    const gates = {
+      get: undefined as Promise<void> | undefined,
+      set: undefined as Promise<void> | undefined,
+    };
+    const cache: ForgeReadinessCache = {
+      async get<T>(key: string) {
+        if (gates.get) await gates.get;
+        return store.get(key) as T | undefined;
+      },
+      async set(key, value) {
+        if (gates.set) await gates.set;
+        store.set(key, value);
+      },
+      async delete(key) {
+        return store.delete(key);
+      },
+    };
+    return { cache, store, gates };
+  }
+
+  function gate() {
+    let open = () => {};
+    const promise = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { promise, open };
+  }
+
+  it('forget during cache.set fences the read and removes the entry', async () => {
+    const { cache, store, gates } = gatedCache();
+    const coordinator = new ForgeReadinessCoordinator({ cache });
+    const source = controlledSource();
+    const setGate = gate();
+    gates.set = setGate.promise;
+    const watcher = coordinator.getPullRequestStatus(request(source));
+    await flush();
+    source.calls[0]?.resolve(facts(A));
+    await flush(); // now suspended inside cache.set
+    await coordinator.forget('tenant-1');
+    setGate.open();
+    expect(await watcher).toMatchObject({
+      readyToMerge: false,
+      upstream: { code: 'authorization_revoked' },
+    });
+    expect(source.calls).toHaveLength(1);
+    expect(store.size).toBe(0);
+    // A request admitted after forget works normally.
+    gates.set = undefined;
+    const next = coordinator.getPullRequestStatus(request(source));
+    await flush();
+    source.calls[1]?.resolve(facts(A));
+    expect((await next).readyToMerge).toBe(true);
+  });
+
+  it('forget during cache.get fences the read', async () => {
+    const { cache, gates } = gatedCache();
+    const coordinator = new ForgeReadinessCoordinator({ cache });
+    const source = controlledSource();
+    const first = coordinator.getPullRequestStatus(request(source));
+    await flush();
+    source.calls[0]?.resolve(facts(A));
+    expect((await first).readyToMerge).toBe(true);
+    const getGate = gate();
+    gates.get = getGate.promise;
+    const watcher = coordinator.getPullRequestStatus(request(source));
+    await flush(); // suspended inside cache.get
+    await coordinator.forget('tenant-1');
+    getGate.open();
+    expect(await watcher).toMatchObject({
+      readyToMerge: false,
+      upstream: { code: 'authorization_revoked' },
+    });
+    expect(source.calls).toHaveLength(1);
+    gates.get = undefined;
+    const next = coordinator.getPullRequestStatus(request(source));
+    await flush();
+    expect(source.calls).toHaveLength(2);
+    source.calls[1]?.resolve(facts(A));
+    expect((await next).readyToMerge).toBe(true);
+  });
+});
