@@ -2,7 +2,8 @@
  * @happyvertical/repos - Standardized repository interface
  *
  * Provides a unified interface for repository operations across GitHub, GitLab,
- * Bitbucket, and Azure DevOps.
+ * Bitbucket, and Azure DevOps, plus provider-neutral forge integrations for
+ * GitHub, Forgejo, and Buzz.
  *
  * @example
  * ```typescript
@@ -53,11 +54,57 @@ export {
   RepositoryErrorCode,
 } from './errors.js';
 export { getRepository } from './factory.js';
+export type {
+  ForgeHeadContinuity,
+  ForgeInvalidationSelector,
+  ForgeObserveResult,
+  ForgePullRequestSnapshot,
+  ForgePullRequestStatusRequest,
+  ForgeReadinessCache,
+  ForgeReadinessCoordinatorOptions,
+  ForgeSnapshotRevision,
+  ForgeUpstreamBlocker,
+  ForgeUpstreamBlockerCode,
+} from './forge/coordinator.js';
+export { ForgeReadinessCoordinator } from './forge/coordinator.js';
+export type {
+  ForgeEventCorrelation,
+  ForgeEventCorrelationScope,
+} from './forge/correlation.js';
+export { correlateForgeEvent } from './forge/correlation.js';
 export type { ForgeErrorCode } from './forge/errors.js';
 export {
   ForgeError,
   ForgeSignatureError,
 } from './forge/errors.js';
+export type {
+  ForgeReadinessBlocker,
+  ForgeReadinessBlockerCode,
+  ForgeReadinessEvaluation,
+  ForgeRequiredChecksResolution,
+  ForgeResolvedRequiredCheck,
+} from './forge/readiness.js';
+export {
+  evaluatePullRequestReadiness,
+  resolveRequiredChecks,
+} from './forge/readiness.js';
+export type {
+  ForgeFact,
+  ForgeHeadCheck,
+  ForgeMergeability,
+  ForgeMergeabilityFact,
+  ForgeMergeStateStatus,
+  ForgePullRequestFacts,
+  ForgePullRequestStatus,
+  ForgePullRequestStatusInput,
+  ForgeReadinessSource,
+  ForgeRequiredCheck,
+  ForgeRequiredChecksFact,
+  ForgeRequiredChecksState,
+  ForgeReviewsFact,
+  ForgeReviewsState,
+  ForgeReviewThreadsFact,
+} from './forge/readiness-types.js';
 export type {
   CheckRun,
   CheckRunOutput,
@@ -66,9 +113,13 @@ export type {
   CreateCommitStatusInput,
   ForgeActor,
   ForgeAvailabilityObservation,
+  ForgeCapabilities,
+  ForgeCapability,
   ForgeCheckConclusion,
   ForgeCheckObservation,
   ForgeCheckStatus,
+  ForgeCommentObservation,
+  ForgeCommentRef,
   ForgeDeploymentObservation,
   ForgeEventEnvelope,
   ForgeInstallationObservation,
@@ -78,6 +129,7 @@ export type {
   ForgeObservation,
   ForgeOperations,
   ForgeProvider,
+  ForgePullRequestCorrelation,
   ForgePullRequestObservation,
   ForgePullRequestRef,
   ForgePushObservation,
@@ -86,13 +138,35 @@ export type {
   ForgeRepositoryRef,
   ForgeResponse,
   ForgeResponseMetadata,
+  ForgeReviewCommentObservation,
   ForgeReviewObservation,
   ForgeStatusObservation,
   ForgeTransport,
   ForgeTransportRequest,
   ForgeUnknownObservation,
+  ForgeWorkflowRunObservation,
   UpdateCheckRunInput,
 } from './forge/types.js';
+export type { ForgejoWebhookFixture } from './forgejo/fixtures.js';
+export { createForgejoWebhookFixture } from './forgejo/fixtures.js';
+export type { ForgejoForgeProviderOptions } from './forgejo/forge.js';
+export {
+  FORGEJO_CAPABILITIES,
+  ForgejoForgeProvider,
+} from './forgejo/forge.js';
+export type {
+  ForgejoTokenSource,
+  ForgejoTransportOptions,
+} from './forgejo/transport.js';
+export { ForgejoTransport } from './forgejo/transport.js';
+export type {
+  ForgejoWebhookHeaders,
+  ForgejoWebhookVerifierOptions,
+} from './forgejo/webhooks.js';
+export {
+  ForgejoWebhookVerifier,
+  normalizeForgejoWebhook,
+} from './forgejo/webhooks.js';
 export type {
   GitHubAppAuthOptions,
   GitHubAppCredentials,
@@ -116,11 +190,19 @@ export type {
   OrganizationRepositoryListing,
 } from './github/organization.js';
 export { listOrganizationRepositories } from './github/organization.js';
+export type { GitHubPullRequestFactsRequest } from './github/readiness.js';
+export {
+  GITHUB_FORGE_CAPABILITIES,
+  readGitHubPullRequestFacts,
+} from './github/readiness.js';
 export type {
   GitHubTokenSource,
   GitHubTransportOptions,
 } from './github/transport.js';
-export { GitHubTransport } from './github/transport.js';
+export {
+  GitHubTransport,
+  resolveGitHubGraphqlUrl,
+} from './github/transport.js';
 export type {
   GitHubWebhookHeaders,
   GitHubWebhookVerifierOptions,

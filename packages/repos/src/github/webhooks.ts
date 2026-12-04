@@ -3,11 +3,14 @@ import { ForgeError, ForgeSignatureError } from '../forge/errors.js';
 import type {
   CheckRun,
   ForgeActor,
+  ForgeCommentRef,
   ForgeEventEnvelope,
   ForgeInstallationRef,
   ForgeObservation,
+  ForgePullRequestCorrelation,
   ForgePullRequestRef,
   ForgeRepositoryRef,
+  ForgeUnknownObservation,
 } from '../forge/types.js';
 
 export type GitHubWebhookHeaders =
@@ -46,12 +49,37 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
+// Payload values are never coerced with String()/Number(): a hostile object can
+// make those throw, and a coerced placeholder is not an identity.
+function identifier(value: unknown): string | undefined {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value > 0 ? String(value) : undefined;
+  }
+  return optionalString(value);
+}
+
+function positiveInteger(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+    ? value
+    : undefined;
+}
+
+function date(value: unknown): Date | undefined {
+  if (typeof value !== 'string') return undefined;
+  const timestamp = new Date(value);
+  return Number.isNaN(timestamp.getTime()) ? undefined : timestamp;
+}
+
+function malformed(detail: string): ForgeUnknownObservation {
+  return { kind: 'unknown', reason: 'malformed_payload', detail };
+}
+
 function actor(value: unknown): ForgeActor | undefined {
   const data = object(value);
   const login = optionalString(data.login);
   if (!login) return undefined;
   return {
-    id: data.id === undefined ? undefined : String(data.id),
+    id: identifier(data.id),
     login,
     type: optionalString(data.type),
   };
@@ -66,7 +94,7 @@ function repository(value: unknown): ForgeRepositoryRef | undefined {
   if (!name || (!owner && !fullName)) return undefined;
   const resolvedOwner = owner ?? fullName?.split('/')[0] ?? '';
   return {
-    id: data.node_id === undefined ? undefined : String(data.node_id),
+    id: identifier(data.node_id),
     owner: resolvedOwner,
     name,
     fullName: fullName ?? `${resolvedOwner}/${name}`,
@@ -78,10 +106,11 @@ function repository(value: unknown): ForgeRepositoryRef | undefined {
 
 function installation(value: unknown): ForgeInstallationRef | undefined {
   const data = object(value);
-  if (data.id === undefined) return undefined;
+  const id = identifier(data.id);
+  if (!id) return undefined;
   const accountData = object(data.account);
   return {
-    id: String(data.id),
+    id,
     account: optionalString(accountData.login),
     repositorySelection:
       data.repository_selection === 'all' ||
@@ -91,16 +120,22 @@ function installation(value: unknown): ForgeInstallationRef | undefined {
   };
 }
 
-function pullRequest(value: unknown): ForgePullRequestRef {
+function pullRequest(
+  value: unknown,
+): ForgePullRequestRef | ForgeUnknownObservation {
   const data = object(value);
   const head = object(data.head);
   const base = object(data.base);
+  const number = positiveInteger(data.number);
+  if (!number) return malformed('pull_request.number');
+  const headSha = optionalString(head.sha);
+  if (!headSha) return malformed('pull_request.head.sha');
   return {
-    id: data.node_id === undefined ? undefined : String(data.node_id),
-    number: Number(data.number),
+    id: identifier(data.node_id),
+    number,
     state: data.state === 'closed' ? 'closed' : 'open',
     draft: typeof data.draft === 'boolean' ? data.draft : undefined,
-    headSha: String(head.sha ?? ''),
+    headSha,
     headRef: optionalString(head.ref),
     baseSha: optionalString(base.sha),
     baseRef: optionalString(base.ref),
@@ -110,27 +145,119 @@ function pullRequest(value: unknown): ForgePullRequestRef {
   };
 }
 
-function check(value: unknown): CheckRun {
-  const data = object(value);
+/**
+ * Reads the `pull_requests[]` associations of check and workflow-run payloads.
+ * Entries without a usable number are skipped (the head SHA still correlates the
+ * event), as are entries based in another repository, whose numbers do not
+ * identify pull requests here.
+ */
+function associatedPullRequests(
+  value: unknown,
+  repositoryId: unknown,
+): ForgePullRequestCorrelation[] {
+  if (!Array.isArray(value)) return [];
+  const eventRepository = identifier(repositoryId);
+  return value.flatMap((entry) => {
+    const data = object(entry);
+    const head = object(data.head);
+    const base = object(data.base);
+    const baseRepository = identifier(object(base.repo).id);
+    const number = positiveInteger(data.number);
+    if (
+      !number ||
+      (eventRepository && baseRepository && eventRepository !== baseRepository)
+    ) {
+      return [];
+    }
+    return [
+      {
+        number,
+        headSha: optionalString(head.sha),
+        headRef: optionalString(head.ref),
+        baseSha: optionalString(base.sha),
+        baseRef: optionalString(base.ref),
+      },
+    ];
+  });
+}
+
+function checkObservation(
+  event: 'check_run' | 'check_suite',
+  payload: Record<string, unknown>,
+): ForgeObservation {
+  const data = object(payload[event]);
   const app = object(data.app);
-  return {
-    id: String(data.id ?? data.node_id ?? ''),
-    name: String(data.name ?? app.name ?? 'check_suite'),
-    headSha: String(data.head_sha ?? ''),
-    status: (data.status ?? 'queued') as CheckRun['status'],
-    conclusion:
-      typeof data.conclusion === 'string'
-        ? (data.conclusion as CheckRun['conclusion'])
-        : undefined,
+  const id = identifier(data.id) ?? identifier(data.node_id);
+  if (!id) return malformed(`${event}.id`);
+  const headSha = optionalString(data.head_sha);
+  if (!headSha) return malformed(`${event}.head_sha`);
+  const check: CheckRun = {
+    id,
+    name:
+      optionalString(data.name) ?? optionalString(app.name) ?? 'check_suite',
+    headSha,
+    status: (optionalString(data.status) ?? 'queued') as CheckRun['status'],
+    conclusion: optionalString(data.conclusion) as CheckRun['conclusion'],
     detailsUrl: optionalString(data.details_url),
     externalId: optionalString(data.external_id),
-    startedAt: optionalString(data.started_at)
-      ? new Date(String(data.started_at))
-      : undefined,
-    completedAt: optionalString(data.completed_at)
-      ? new Date(String(data.completed_at))
-      : undefined,
+    startedAt: date(data.started_at),
+    completedAt: date(data.completed_at),
     raw: data,
+  };
+  return {
+    kind: 'check',
+    check,
+    pullRequests: associatedPullRequests(
+      data.pull_requests,
+      object(payload.repository).id,
+    ),
+  };
+}
+
+function workflowRunObservation(
+  payload: Record<string, unknown>,
+): ForgeObservation {
+  const data = object(payload.workflow_run);
+  const id = identifier(data.id);
+  if (!id) return malformed('workflow_run.id');
+  const headSha = optionalString(data.head_sha);
+  if (!headSha) return malformed('workflow_run.head_sha');
+  return {
+    kind: 'workflow_run',
+    workflowRun: {
+      id,
+      name:
+        optionalString(data.name) ??
+        optionalString(object(payload.workflow).name) ??
+        '',
+      workflowId: identifier(data.workflow_id),
+      headSha,
+      headBranch: optionalString(data.head_branch),
+      event: optionalString(data.event),
+      status: optionalString(data.status) ?? '',
+      conclusion: optionalString(data.conclusion),
+      runNumber: positiveInteger(data.run_number),
+      runAttempt: positiveInteger(data.run_attempt),
+      createdAt: date(data.created_at),
+      updatedAt: date(data.updated_at),
+      url: optionalString(data.html_url),
+    },
+    pullRequests: associatedPullRequests(
+      data.pull_requests,
+      object(payload.repository).id,
+    ),
+  };
+}
+
+function commentRef(value: unknown, id: string): ForgeCommentRef {
+  const data = object(value);
+  return {
+    id,
+    body: optionalString(data.body),
+    author: actor(data.user),
+    createdAt: date(data.created_at),
+    updatedAt: date(data.updated_at),
+    url: optionalString(data.html_url),
   };
 }
 
@@ -139,17 +266,23 @@ function occurrence(payload: Record<string, unknown>): Date | undefined {
     object(payload.review).submitted_at,
     object(payload.check_run).completed_at,
     object(payload.check_run).started_at,
+    object(payload.check_suite).updated_at,
+    object(payload.check_suite).created_at,
+    object(payload.workflow_run).updated_at,
+    object(payload.workflow_run).created_at,
+    object(payload.comment).updated_at,
+    object(payload.comment).created_at,
     payload.created_at,
     object(payload.status).created_at,
     object(payload.deployment_status).created_at,
     object(payload.deployment).created_at,
     object(payload.pull_request).updated_at,
     object(payload.head_commit).timestamp,
+    object(object(payload.merge_group).head_commit).timestamp,
   ];
   for (const candidate of candidates) {
-    if (typeof candidate !== 'string') continue;
-    const timestamp = new Date(candidate);
-    if (!Number.isNaN(timestamp.getTime())) return timestamp;
+    const timestamp = date(candidate);
+    if (timestamp) return timestamp;
   }
   return undefined;
 }
@@ -168,7 +301,7 @@ function normalizeObservation(
   }
   if (event === 'installation' || event === 'installation_repositories') {
     const installationRef = installation(payload.installation);
-    if (!installationRef) return { kind: 'unknown' };
+    if (!installationRef) return malformed('installation.id');
     const repositories = [
       ...(Array.isArray(payload.repositories) ? payload.repositories : []),
       ...(Array.isArray(payload.repositories_added)
@@ -190,41 +323,95 @@ function normalizeObservation(
     const repositoryRef = repository(payload.repository);
     return repositoryRef
       ? { kind: 'repository', repository: repositoryRef }
-      : { kind: 'unknown' };
+      : malformed('repository');
   }
   if (event === 'pull_request') {
     const pullRequestRef = pullRequest(payload.pull_request);
-    return action === 'closed' && pullRequestRef.merged
-      ? {
-          kind: 'merge',
-          pullRequest: pullRequestRef,
-          mergeCommitSha: pullRequestRef.mergeCommitSha,
-        }
-      : { kind: 'pull_request', pullRequest: pullRequestRef };
+    if ('kind' in pullRequestRef) return pullRequestRef;
+    if (action === 'closed' && pullRequestRef.merged) {
+      return {
+        kind: 'merge',
+        pullRequest: pullRequestRef,
+        mergeCommitSha: pullRequestRef.mergeCommitSha,
+      };
+    }
+    const beforeSha = optionalString(payload.before);
+    const afterSha = optionalString(payload.after);
+    return {
+      kind: 'pull_request',
+      pullRequest: pullRequestRef,
+      ...(action === 'synchronize' && beforeSha && afterSha
+        ? { headTransition: { beforeSha, afterSha } }
+        : {}),
+    };
   }
   if (event === 'pull_request_review') {
+    const pullRequestRef = pullRequest(payload.pull_request);
+    if ('kind' in pullRequestRef) return pullRequestRef;
     const review = object(payload.review);
+    const id = identifier(review.id) ?? identifier(review.node_id);
+    if (!id) return malformed('review.id');
     return {
       kind: 'review',
-      pullRequest: pullRequest(payload.pull_request),
+      pullRequest: pullRequestRef,
       review: {
-        id: String(review.id ?? review.node_id ?? ''),
-        state: String(review.state ?? ''),
+        id,
+        state: optionalString(review.state) ?? '',
         body: optionalString(review.body),
         commitSha: optionalString(review.commit_id),
-        submittedAt: optionalString(review.submitted_at)
-          ? new Date(String(review.submitted_at))
-          : undefined,
+        submittedAt: date(review.submitted_at),
         author: actor(review.user),
       },
     };
   }
+  if (event === 'pull_request_review_comment') {
+    const pullRequestRef = pullRequest(payload.pull_request);
+    if ('kind' in pullRequestRef) return pullRequestRef;
+    const comment = object(payload.comment);
+    const id = identifier(comment.id);
+    if (!id) return malformed('comment.id');
+    return {
+      kind: 'review_comment',
+      pullRequest: pullRequestRef,
+      comment: {
+        ...commentRef(comment, id),
+        path: optionalString(comment.path),
+        commitSha: optionalString(comment.commit_id),
+        originalCommitSha: optionalString(comment.original_commit_id),
+        reviewId: identifier(comment.pull_request_review_id),
+        inReplyToId: identifier(comment.in_reply_to_id),
+      },
+    };
+  }
+  if (event === 'issue_comment') {
+    const issue = object(payload.issue);
+    const number = positiveInteger(issue.number);
+    if (!number) return malformed('issue.number');
+    const id = identifier(object(payload.comment).id);
+    if (!id) return malformed('comment.id');
+    return {
+      kind: 'comment',
+      subject: {
+        // GitHub marks a pull request's conversation with `issue.pull_request`.
+        type:
+          typeof issue.pull_request === 'object' && issue.pull_request !== null
+            ? 'pull_request'
+            : 'issue',
+        number,
+      },
+      comment: commentRef(payload.comment, id),
+    };
+  }
   if (event === 'push') {
+    const ref = optionalString(payload.ref);
+    if (!ref) return malformed('ref');
+    const afterSha = optionalString(payload.after);
+    if (!afterSha) return malformed('after');
     return {
       kind: 'push',
-      ref: String(payload.ref ?? ''),
+      ref,
       beforeSha: optionalString(payload.before),
-      afterSha: String(payload.after ?? ''),
+      afterSha,
       forced: typeof payload.forced === 'boolean' ? payload.forced : undefined,
       created:
         typeof payload.created === 'boolean' ? payload.created : undefined,
@@ -233,33 +420,35 @@ function normalizeObservation(
     };
   }
   if (event === 'status') {
+    const sha = optionalString(payload.sha);
+    if (!sha) return malformed('sha');
     return {
       kind: 'status',
       status: {
-        id: String(payload.id ?? ''),
-        sha: String(payload.sha ?? ''),
-        state: String(payload.state ?? ''),
-        context: String(payload.context ?? ''),
+        id: identifier(payload.id) ?? '',
+        sha,
+        state: optionalString(payload.state) ?? '',
+        context: optionalString(payload.context) ?? '',
         description: optionalString(payload.description),
         targetUrl: optionalString(payload.target_url),
-        createdAt: optionalString(payload.created_at)
-          ? new Date(String(payload.created_at))
-          : undefined,
+        createdAt: date(payload.created_at),
         raw: payload,
       },
     };
   }
   if (event === 'check_run' || event === 'check_suite') {
-    return {
-      kind: 'check',
-      check: check(payload.check_run ?? payload.check_suite),
-    };
+    return checkObservation(event, payload);
+  }
+  if (event === 'workflow_run') {
+    return workflowRunObservation(payload);
   }
   if (event === 'merge_group') {
     const mergeGroup = object(payload.merge_group);
+    const headSha = optionalString(mergeGroup.head_sha);
+    if (!headSha) return malformed('merge_group.head_sha');
     return {
       kind: 'merge_group',
-      headSha: String(mergeGroup.head_sha ?? ''),
+      headSha,
       headRef: optionalString(mergeGroup.head_ref),
       baseSha: optionalString(mergeGroup.base_sha),
       baseRef: optionalString(mergeGroup.base_ref),
@@ -268,10 +457,12 @@ function normalizeObservation(
   if (event === 'deployment' || event === 'deployment_status') {
     const deployment = object(payload.deployment);
     const deploymentStatus = object(payload.deployment_status);
+    const id = identifier(deployment.id);
+    if (!id) return malformed('deployment.id');
     return {
       kind: 'deployment',
       deployment: {
-        id: String(deployment.id ?? ''),
+        id,
         sha: optionalString(deployment.sha),
         ref: optionalString(deployment.ref),
         environment:
@@ -284,7 +475,7 @@ function normalizeObservation(
       },
     };
   }
-  return { kind: 'unknown' };
+  return { kind: 'unknown', reason: 'unsupported_event' };
 }
 
 /**
@@ -294,6 +485,9 @@ function normalizeObservation(
  * @param raw Parsed provider payload.
  * @param receivedAt Local receipt timestamp.
  * @returns A provider-neutral event envelope preserving the parsed payload.
+ * Unsupported events, and recognized events missing identity needed for
+ * correlation, yield an `unknown` observation with a `reason` instead of
+ * throwing. `occurredAt` is informational and does not order deliveries.
  */
 export function normalizeGitHubWebhook(
   deliveryId: string,
@@ -318,6 +512,7 @@ export function normalizeGitHubWebhook(
   };
 }
 
+/** Verifies GitHub webhook signatures and normalizes verified deliveries. */
 export class GitHubWebhookVerifier {
   private readonly secrets: readonly string[];
   private readonly now: () => Date;
