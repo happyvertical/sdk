@@ -1,8 +1,13 @@
 import type {
+  ForgePullRequestFacts,
+  ForgeReadinessSource,
+} from '../forge/readiness-types.js';
+import type {
   CheckRun,
   CommitStatus,
   CreateCheckRunInput,
   CreateCommitStatusInput,
+  ForgeCapabilities,
   ForgeOperations,
   ForgePullRequestRef,
   ForgeRepositoryRef,
@@ -10,12 +15,21 @@ import type {
   ForgeTransport,
   UpdateCheckRunInput,
 } from '../forge/types.js';
+import {
+  GITHUB_FORGE_CAPABILITIES,
+  readGitHubPullRequestFacts,
+} from './readiness.js';
 
 /** Repository coordinates and transport for a GitHub forge provider. */
 export interface GitHubForgeProviderOptions {
   owner: string;
   repo: string;
   transport: ForgeTransport;
+  /**
+   * GraphQL endpoint used for readiness facts. Defaults to `/graphql`; GitHub
+   * Enterprise Server needs `resolveGitHubGraphqlUrl(baseUrl)`.
+   */
+  graphqlUrl?: string;
 }
 
 function repositoryPath(owner: string, repo: string): string {
@@ -131,9 +145,18 @@ function checkInput(input: CreateCheckRunInput | UpdateCheckRunInput) {
  * Repository-scoped GitHub implementation of provider-neutral forge operations.
  * Every operation may throw `ForgeError` for transport or provider failures.
  */
-export class GitHubForgeProvider implements ForgeOperations {
+export class GitHubForgeProvider
+  implements ForgeOperations, ForgeReadinessSource
+{
+  readonly provider = 'github';
+  /** `owner/repo` this provider is bound to. */
+  readonly repository: string;
+  readonly capabilities: ForgeCapabilities = GITHUB_FORGE_CAPABILITIES;
   private readonly transport: ForgeTransport;
   private readonly path: string;
+  private readonly owner: string;
+  private readonly repo: string;
+  private readonly graphqlUrl: string;
 
   /**
    * Creates a repository-scoped GitHub forge provider.
@@ -142,6 +165,32 @@ export class GitHubForgeProvider implements ForgeOperations {
   constructor(options: GitHubForgeProviderOptions) {
     this.transport = options.transport;
     this.path = repositoryPath(options.owner, options.repo);
+    this.owner = options.owner;
+    this.repo = options.repo;
+    this.repository = `${options.owner}/${options.repo}`;
+    this.graphqlUrl = options.graphqlUrl ?? '/graphql';
+  }
+
+  /**
+   * Reads authoritative readiness facts for one pull request.
+   * @param number Repository-local pull-request number.
+   * @param options Optional abort signal applied to every request.
+   * @returns Facts scoped to the current head; unestablished ones are `unknown`.
+   * @throws {ForgeError} For missing pull requests, rate limits,
+   * authentication, transport, or provider failures.
+   */
+  getPullRequestFacts(
+    number: number,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<ForgePullRequestFacts> {
+    return readGitHubPullRequestFacts({
+      transport: this.transport,
+      owner: this.owner,
+      repo: this.repo,
+      number,
+      graphqlUrl: this.graphqlUrl,
+      signal: options.signal,
+    });
   }
 
   /** @returns Normalized repository data and request metadata. */

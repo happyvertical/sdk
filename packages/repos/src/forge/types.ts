@@ -1,4 +1,4 @@
-export type ForgeProvider = 'github' | (string & {});
+export type ForgeProvider = 'github' | 'forgejo' | (string & {});
 
 /** Provider quota information captured from one forge response. */
 export interface ForgeRateLimit {
@@ -98,6 +98,45 @@ export type ForgeCheckConclusion =
 
 export type ForgeCheckStatus = 'queued' | 'in_progress' | 'completed';
 
+/** Provider features that differ between forge implementations. */
+export type ForgeCapability =
+  | 'check_runs'
+  | 'commit_statuses'
+  | 'deployments'
+  | 'merge_queue'
+  | 'mergeability'
+  | 'required_checks'
+  | 'review_decision'
+  | 'review_threads'
+  | 'workflow_runs';
+
+/**
+ * Support level per capability. `derived` means the SDK computes the fact from
+ * other provider data; `unsupported` is never reported as satisfied.
+ */
+export type ForgeCapabilities = Readonly<
+  Record<ForgeCapability, 'derived' | 'supported' | 'unsupported'>
+>;
+
+/** Pull-request identity carried by events that only reference a pull request. */
+export interface ForgePullRequestCorrelation {
+  number: number;
+  headSha?: string;
+  headRef?: string;
+  baseSha?: string;
+  baseRef?: string;
+}
+
+/** Comment attributes shared by issue, pull-request, and review comments. */
+export interface ForgeCommentRef {
+  id: string;
+  body?: string;
+  author?: ForgeActor;
+  createdAt?: Date;
+  updatedAt?: Date;
+  url?: string;
+}
+
 /** Input for publishing a provider commit status. */
 export interface CreateCommitStatusInput {
   sha: string;
@@ -164,6 +203,7 @@ export interface ForgeObservationBase {
   kind:
     | 'availability'
     | 'check'
+    | 'comment'
     | 'deployment'
     | 'installation'
     | 'merge'
@@ -172,8 +212,10 @@ export interface ForgeObservationBase {
     | 'push'
     | 'repository'
     | 'review'
+    | 'review_comment'
     | 'status'
-    | 'unknown';
+    | 'unknown'
+    | 'workflow_run';
 }
 
 /** Provider health or webhook availability observation. */
@@ -200,6 +242,11 @@ export interface ForgeRepositoryObservation extends ForgeObservationBase {
 export interface ForgePullRequestObservation extends ForgeObservationBase {
   kind: 'pull_request';
   pullRequest: ForgePullRequestRef;
+  /**
+   * Head edge the provider reported with this delivery. It describes one change,
+   * not the position of that change relative to other deliveries.
+   */
+  headTransition?: { beforeSha: string; afterSha: string };
 }
 
 /** Pull-request review observation tied to an exact commit when available. */
@@ -233,10 +280,58 @@ export interface ForgeStatusObservation extends ForgeObservationBase {
   status: CommitStatus;
 }
 
+/**
+ * Conversation comment on an issue or pull request. Providers do not include a
+ * head revision with these events.
+ */
+export interface ForgeCommentObservation extends ForgeObservationBase {
+  kind: 'comment';
+  subject: { type: 'issue' | 'pull_request'; number: number };
+  comment: ForgeCommentRef;
+}
+
+/** Inline review comment on a pull-request diff. */
+export interface ForgeReviewCommentObservation extends ForgeObservationBase {
+  kind: 'review_comment';
+  pullRequest: ForgePullRequestRef;
+  comment: ForgeCommentRef & {
+    path?: string;
+    commitSha?: string;
+    originalCommitSha?: string;
+    reviewId?: string;
+    inReplyToId?: string;
+  };
+}
+
+/** CI workflow run observation tied to the revision it executed. */
+export interface ForgeWorkflowRunObservation extends ForgeObservationBase {
+  kind: 'workflow_run';
+  workflowRun: {
+    id: string;
+    name: string;
+    workflowId?: string;
+    headSha: string;
+    headBranch?: string;
+    /** Provider event that triggered the run. */
+    event?: string;
+    status: string;
+    conclusion?: string;
+    runNumber?: number;
+    runAttempt?: number;
+    createdAt?: Date;
+    updatedAt?: Date;
+    url?: string;
+  };
+  /** Empty when the provider omits associations, for example for forks. */
+  pullRequests: readonly ForgePullRequestCorrelation[];
+}
+
 /** Check-run or check-suite observation. */
 export interface ForgeCheckObservation extends ForgeObservationBase {
   kind: 'check';
   check: CheckRun;
+  /** Empty when the provider omits associations, for example for forks. */
+  pullRequests?: readonly ForgePullRequestCorrelation[];
 }
 
 /** Merge-queue group observation tied to its synthetic head revision. */
@@ -268,14 +363,22 @@ export interface ForgeDeploymentObservation extends ForgeObservationBase {
   };
 }
 
-/** Forward-compatible observation for an unsupported provider event. */
+/** Forward-compatible observation for an unsupported or unreadable event. */
 export interface ForgeUnknownObservation extends ForgeObservationBase {
   kind: 'unknown';
+  /**
+   * `unsupported_event`: the event is not normalized. `malformed_payload`: a
+   * recognized event lacked identity required to normalize it.
+   */
+  reason?: 'malformed_payload' | 'unsupported_event';
+  /** Names the missing or invalid field. Never contains payload values. */
+  detail?: string;
 }
 
 export type ForgeObservation =
   | ForgeAvailabilityObservation
   | ForgeCheckObservation
+  | ForgeCommentObservation
   | ForgeDeploymentObservation
   | ForgeInstallationObservation
   | ForgeMergeGroupObservation
@@ -283,9 +386,11 @@ export type ForgeObservation =
   | ForgePullRequestObservation
   | ForgePushObservation
   | ForgeRepositoryObservation
+  | ForgeReviewCommentObservation
   | ForgeReviewObservation
   | ForgeStatusObservation
-  | ForgeUnknownObservation;
+  | ForgeUnknownObservation
+  | ForgeWorkflowRunObservation;
 
 /** Verified delivery envelope retaining the parsed provider payload. */
 export interface ForgeEventEnvelope<

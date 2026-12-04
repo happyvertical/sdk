@@ -5,7 +5,7 @@ import type {
   ForgeRepositoryRef,
 } from '../forge/types.js';
 import { GitHubForgeProvider } from './forge.js';
-import { GitHubTransport } from './transport.js';
+import { GitHubTransport, resolveGitHubGraphqlUrl } from './transport.js';
 
 /** Credentials required to sign GitHub App JSON Web Tokens. */
 export interface GitHubAppCredentials {
@@ -169,6 +169,9 @@ export class GitHubAppAuth {
     const forge = new GitHubForgeProvider({
       owner: scope.owner,
       repo: scope.repo,
+      graphqlUrl: this.baseUrl
+        ? resolveGitHubGraphqlUrl(this.baseUrl)
+        : undefined,
       transport: new GitHubTransport({
         token,
         baseUrl: this.baseUrl,
