@@ -35,7 +35,7 @@
   "dependencies": {
     "@mediapipe/tasks-vision": "1.1.0",
     "@resvg/resvg-js": "^2.6.2",
-    "satori": "^0.26.0"
+    "satori": "^0.33.5"
   },
   "peerDependencies": {
     "jimp": ">=1.6.1",
