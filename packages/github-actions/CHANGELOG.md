@@ -1,5 +1,13 @@
 # @happyvertical/github-actions
 
+## 0.123.0
+
+### Patch Changes
+
+- Updated dependencies [aaac392]
+  - @happyvertical/repos@0.123.0
+  - @happyvertical/projects@0.123.0
+
 ## 0.122.1
 
 ### Patch Changes

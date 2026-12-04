@@ -1,5 +1,13 @@
 # @happyvertical/messages
 
+## 0.123.0
+
+### Patch Changes
+
+- @happyvertical/email@0.123.0
+- @happyvertical/logger@0.123.0
+- @happyvertical/utils@0.123.0
+
 ## 0.122.1
 
 ### Patch Changes
