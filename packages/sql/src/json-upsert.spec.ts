@@ -10,7 +10,8 @@
  * Fix: Convert UNIQUE INDEX statements to inline UNIQUE constraints when creating tables.
  */
 
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { clearConnectionCache, getDatabase } from './index';
@@ -263,6 +264,45 @@ describe('JSON adapter UPSERT with UNIQUE constraints (Issue #316)', () => {
     const updated = await productsDb.get('products', { sku: 'WIDGET-001' });
     expect(updated?.name).toBe('Super Widget');
     expect(updated?.price).toBeCloseTo(19.99, 2); // Floating-point comparison
+  });
+
+  it('inserts and updates an empty JSON table using its companion schema (Issue #718)', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'json-upsert-companion-'));
+    try {
+      await writeFile(join(dataDir, 'assets.json'), '[]');
+      await writeFile(
+        join(dataDir, 'assets.schema.sql'),
+        `CREATE TABLE assets (
+  id TEXT PRIMARY KEY NOT NULL,
+  slug TEXT NOT NULL,
+  context TEXT NOT NULL DEFAULT CAST('' AS TEXT),
+  url TEXT
+);
+CREATE UNIQUE INDEX assets_slug_context_idx ON assets (slug, context);`,
+      );
+
+      const assetsDb = await getDatabase({
+        type: 'json',
+        url: dataDir,
+        writeStrategy: 'immediate',
+      });
+      const key = { slug: 'article-thumbnail', context: '' };
+      const asset = {
+        ...key,
+        id: 'asset-1',
+        url: 'https://example.com/thumbnail.png',
+      };
+
+      await assetsDb.upsert('assets', ['slug', 'context'], asset);
+      expect(await assetsDb.get('assets', key)).toEqual(asset);
+
+      const updated = { ...asset, url: 'https://example.com/updated.png' };
+      await assetsDb.upsert('assets', ['slug', 'context'], updated);
+      expect(await assetsDb.list('assets', {})).toEqual([updated]);
+    } finally {
+      await clearConnectionCache();
+      await rm(dataDir, { recursive: true, force: true });
+    }
   });
 
   it('should handle UPSERT with quoted column names (Issue #418)', async () => {
