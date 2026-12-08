@@ -278,6 +278,30 @@ describe('JSON adapter observable data-load errors (Issue #1139)', () => {
     });
   });
 
+  it('warns about a malformed companion schema and still loads a healthy table', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      writeData('assets', []);
+      writeSchema('assets', 'THIS IS NOT VALID SQL');
+      writeData('items', [{ id: 'good', name: 'Healthy', note: 'loaded' }]);
+      writeSchema('items', ITEMS_DDL);
+
+      const db = await open();
+
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('Could not load assets with schema file:'),
+      );
+      expect(await db.tableExists('assets')).toBe(false);
+      expect(await db.get('items', { id: 'good' })).toEqual({
+        id: 'good',
+        name: 'Healthy',
+        note: 'loaded',
+      });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   describe('scope: schema-less eager loads are out of scope', () => {
     it('does not report an eager inferred-schema load that fails to create the table', async () => {
       // A schema-less file with duplicate keys cannot be inferred by DuckDB, so
