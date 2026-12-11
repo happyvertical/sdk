@@ -12,9 +12,14 @@ import {
 } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { VerifiedDownloadError } from './download-error.js';
+import { nodeProcessInstance, processInstance } from './process-instance.js';
 
 const statePrefix = '.hv-download-';
-const ticketName = /^ticket-([1-9]\d{0,9})-[a-f\d-]{36}$/;
+const ticketName =
+  /^ticket-([1-9]\d{0,9})-([a-f\d]{64})-(unknown|[a-f\d]{64})-[a-f\d-]{36}$/;
+const legacyTicketName = /^ticket-([1-9]\d{0,9})-[a-f\d-]{36}$/;
+const liveTickets = new Set<string>();
+let ownProcessInstance: Promise<string | undefined> | undefined;
 const metadataLimit = 16_384;
 
 export interface DownloadLocation {
@@ -163,6 +168,25 @@ function processExists(pid: number): boolean {
   }
 }
 
+async function ticketIsLive(
+  ticket: string,
+  match: RegExpExecArray,
+): Promise<boolean> {
+  const pid = Number(match[1]);
+  if (liveTickets.has(ticket)) return true;
+  if (!processExists(pid)) return false;
+
+  const nodeInstance = match[2];
+  if (pid === process.pid && nodeInstance) {
+    return nodeInstance === nodeProcessInstance;
+  }
+  const savedInstance = match[3];
+  if (!savedInstance || savedInstance === 'unknown') return true;
+
+  const currentInstance = await processInstance(pid);
+  return currentInstance === undefined || currentInstance === savedInstance;
+}
+
 async function remove(path: string): Promise<void> {
   try {
     await unlink(path);
@@ -175,27 +199,33 @@ export async function ownDownload<T>(
   location: DownloadLocation,
   run: () => Promise<T>,
 ): Promise<T> {
-  const name = `ticket-${process.pid}-${randomUUID()}`;
+  ownProcessInstance ??= processInstance(process.pid);
+  const instance = (await ownProcessInstance) ?? 'unknown';
+  const name = `ticket-${process.pid}-${nodeProcessInstance}-${instance}-${randomUUID()}`;
   const ticket = join(location.stateDirectory, name);
 
   // Publish a unique ticket before looking for competitors. Any later caller
   // sees this ticket before it can mutate state, and crashes leave only dead
   // tickets. Two simultaneous callers may both get a retryable busy error.
-  await (await open(ticket, 'wx', 0o600)).close();
+  const file = await open(ticket, 'wx', 0o600);
+  liveTickets.add(ticket);
   try {
+    await file.close();
     for (const entry of await readdir(location.stateDirectory)) {
-      const match = ticketName.exec(entry);
+      const match = ticketName.exec(entry) ?? legacyTicketName.exec(entry);
       if (entry === name || !match) continue;
-      if (processExists(Number(match[1]))) {
+      const competitor = join(location.stateDirectory, entry);
+      if (await ticketIsLive(competitor, match)) {
         throw new VerifiedDownloadError(
           'busy',
           'A download already owns this destination.',
         );
       }
-      await remove(join(location.stateDirectory, entry));
+      await remove(competitor);
     }
     return await run();
   } finally {
+    liveTickets.delete(ticket);
     await remove(ticket).catch(() => {});
   }
 }

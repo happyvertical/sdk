@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import * as fs from 'node:fs/promises';
 import {
@@ -9,7 +9,7 @@ import {
   type ServerResponse,
 } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   downloadVerifiedFile,
@@ -17,6 +17,7 @@ import {
   type VerifiedDownloadOptions,
   type VerifiedDownloadProgress,
 } from './download.js';
+import { processInstance } from './process-instance.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>();
@@ -194,6 +195,7 @@ describe('downloadVerifiedFile', () => {
 
   async function savePrefix(
     etag: string | undefined = sourceEtag,
+    overrides: Partial<VerifiedDownloadOptions> = {},
   ): Promise<void> {
     const controller = new AbortController();
     express = (_request, response) => {
@@ -203,6 +205,7 @@ describe('downloadVerifiedFile', () => {
     await expect(
       downloadVerifiedFile(
         options({
+          ...overrides,
           signal: controller.signal,
           onProgress: () => controller.abort('private reason'),
         }),
@@ -297,6 +300,61 @@ describe('downloadVerifiedFile', () => {
       artifact,
     );
   });
+
+  it('recovers a stale ticket with its own reused PID without a process-table identity', async () => {
+    await savePrefix();
+    const state = dirname(await stateFile('metadata.json'));
+    const ticket = `ticket-${process.pid}-${'0'.repeat(64)}-unknown-${randomUUID()}`;
+    await fs.writeFile(join(state, ticket), '');
+    express = (request, response) => {
+      expect(request.headers.range).toBe(`bytes=${prefix.length}-`);
+      reply206(response);
+    };
+
+    await expect(downloadVerifiedFile(options())).resolves.toMatchObject({
+      resumedBytes: prefix.length,
+    });
+    expect(await fs.readdir(state)).not.toContain(ticket);
+  });
+
+  it.skipIf(process.platform !== 'linux' && process.platform !== 'darwin')(
+    'compares the lifetime of another live PID and keeps unverifiable competitors busy',
+    async () => {
+      await savePrefix();
+      const state = dirname(await stateFile('metadata.json'));
+      const other = spawn(process.execPath, [
+        '--eval',
+        'setInterval(() => {}, 1000)',
+      ]);
+      children.push(other);
+      await once(other, 'spawn');
+      const pid = other.pid;
+      if (!pid) throw new Error('Missing child PID');
+
+      const identity = await processInstance(pid);
+      expect(identity).toMatch(/^[a-f\d]{64}$/);
+      const ticketFor = (instance: string | undefined) =>
+        `ticket-${pid}-${'0'.repeat(64)}-${instance ?? 'unknown'}-${randomUUID()}`;
+
+      for (const liveIdentity of [identity, undefined]) {
+        const ticket = join(state, ticketFor(liveIdentity));
+        await fs.writeFile(ticket, '');
+        await expect(downloadVerifiedFile(options())).rejects.toMatchObject({
+          code: 'busy',
+        });
+        await fs.unlink(ticket);
+      }
+
+      const stale = ticketFor('0'.repeat(64));
+      await fs.writeFile(join(state, stale), '');
+      express = (_request, response) => reply206(response);
+      await expect(downloadVerifiedFile(options())).resolves.toMatchObject({
+        resumedBytes: prefix.length,
+      });
+      expect(await fs.readdir(state)).not.toContain(stale);
+      expect(other.exitCode).toBeNull();
+    },
+  );
 
   it.each([
     200, 206, 416,
@@ -517,6 +575,7 @@ describe('downloadVerifiedFile', () => {
       { url: 'https://client:secret@example.test/model' },
       { expectedBytes: Number.MAX_SAFE_INTEGER + 1 },
       { timeoutMs: 0x8000_0000 },
+      { sourceId: '' },
       {
         digest: { algorithm: 'sha256', encoding: 'hex', value: 'z'.repeat(64) },
       },
@@ -635,6 +694,156 @@ describe('downloadVerifiedFile', () => {
     );
     expect(metadata).not.toMatch(/secret|http/);
     expect(metadata).toContain('fixture-v1');
+  });
+
+  it('can refuse a redirect before any request reaches the target', async () => {
+    let targetRequests = 0;
+    const target = await startServer((_request, response) => {
+      targetRequests++;
+      response.end(artifact);
+    });
+    express = (_request, response) => {
+      response.writeHead(302, { location: target });
+      response.end();
+    };
+    const path = join(storageRoot, 'artifact.bin');
+    await fs.writeFile(path, 'existing artifact');
+
+    await expect(
+      downloadVerifiedFile(options({ redirect: 'error' })),
+    ).rejects.toMatchObject({
+      code: 'http',
+      message: 'The download redirect was refused.',
+    });
+    expect(targetRequests).toBe(0);
+    expect(await fs.readFile(path, 'utf8')).toBe('existing artifact');
+
+    await expect(downloadVerifiedFile(options())).resolves.toMatchObject({
+      bytesWritten: artifact.length,
+    });
+    expect(targetRequests).toBe(1);
+  });
+
+  it('keeps a completed redirected partial outside the no-redirect policy', async () => {
+    let targetRequests = 0;
+    const target = await startServer((_request, response) => {
+      targetRequests++;
+      response.end(artifact);
+    });
+    express = (_request, response) => {
+      response.writeHead(302, { location: target });
+      response.end();
+    };
+    const path = join(storageRoot, 'artifact.bin');
+    await fs.writeFile(path, 'existing artifact');
+    const { rename } = await vi.importActual<typeof fs>('node:fs/promises');
+    vi.mocked(fs.rename).mockImplementation(async (source, destination) => {
+      if (destination === path) throw new Error('simulated rename failure');
+      return rename(source, destination);
+    });
+    await expect(downloadVerifiedFile(options())).rejects.toMatchObject({
+      code: 'filesystem',
+    });
+    vi.mocked(fs.rename).mockReset();
+
+    await expect(
+      downloadVerifiedFile(options({ redirect: 'error' })),
+    ).rejects.toMatchObject({
+      code: 'http',
+    });
+    expect(targetRequests).toBe(1);
+    expect(await fs.readFile(path, 'utf8')).toBe('existing artifact');
+  });
+
+  it('resumes across rotating signed redirect queries without sending caller credentials', async () => {
+    const requests: { url?: string; range?: string; validator?: string }[] = [];
+    const cdn = await startServer((request, response) => {
+      expect(request.headers.authorization).toBeUndefined();
+      expect(request.headers['x-token']).toBeUndefined();
+      requests.push({
+        url: request.url,
+        range: request.headers.range,
+        validator: request.headers['if-range'],
+      });
+      if (request.headers.range) {
+        reply206(response);
+      } else if (requests.length === 1) {
+        response.setHeader('etag', sourceEtag);
+        response.write(prefix);
+      } else {
+        response.end(artifact);
+      }
+    });
+    let signed = 0;
+    express = (request, response) => {
+      expect(request.headers.authorization).toBe('Bearer header-secret');
+      response.writeHead(302, {
+        location: `${cdn}?signature=secret-${++signed}`,
+      });
+      response.end();
+    };
+    const controller = new AbortController();
+    const headers = {
+      authorization: 'Bearer header-secret',
+      'x-token': 'custom-secret',
+    };
+    await expect(
+      downloadVerifiedFile(
+        options({
+          headers,
+          signal: controller.signal,
+          onProgress: () => controller.abort(),
+        }),
+      ),
+    ).rejects.toMatchObject({ code: 'aborted' });
+    const metadata = await fs.readFile(
+      await stateFile('metadata.json'),
+      'utf8',
+    );
+    expect(metadata).not.toContain('secret');
+    await expect(
+      downloadVerifiedFile(options({ headers })),
+    ).resolves.toMatchObject({
+      resumedBytes: prefix.length,
+    });
+    expect(requests).toEqual([
+      { url: '/artifact?signature=secret-1' },
+      {
+        url: '/artifact?signature=secret-2',
+        range: `bytes=${prefix.length}-`,
+        validator: sourceEtag,
+      },
+    ]);
+  });
+
+  it.each([
+    'same path and identity',
+    'new path',
+    'new identity',
+  ])('uses a caller identity for a refreshed direct signed query with %s', async (scenario) => {
+    const sourceId = 'pinned-fixture';
+    await savePrefix(sourceEtag, {
+      url: `${url}?signature=old-secret`,
+      sourceId,
+    });
+    const requests: (string | undefined)[] = [];
+    express = (request, response) => {
+      requests.push(request.headers.range);
+      if (request.headers.range) reply206(response);
+      else response.end(artifact);
+    };
+
+    const path =
+      scenario === 'new path' ? url.replace('/artifact', '/other') : url;
+    const result = await downloadVerifiedFile(
+      options({
+        url: `${path}?signature=new-secret`,
+        sourceId: scenario === 'new identity' ? 'other-fixture' : sourceId,
+      }),
+    );
+    const reused = scenario === 'same path and identity';
+    expect(result.resumedBytes).toBe(reused ? prefix.length : 0);
+    expect(requests).toEqual([reused ? `bytes=${prefix.length}-` : undefined]);
   });
 
   it('verifies a 32 MiB fixture provided as backpressured chunks', async () => {

@@ -26,6 +26,8 @@ export interface VerifiedDownloadDigest {
 
 export interface VerifiedDownloadOptions {
   url: string | URL;
+  /** Stable caller identity for a URL whose signed query is refreshed. */
+  sourceId?: string;
   /** Existing private storage directory owned by the caller. */
   storageRoot: string;
   /** Slash-separated relative file path under storageRoot. */
@@ -33,6 +35,8 @@ export interface VerifiedDownloadOptions {
   expectedBytes: number;
   digest: VerifiedDownloadDigest;
   headers?: HeadersInit;
+  /** Reject redirects. The default follows redirects with same-origin caller headers. */
+  redirect?: 'error';
   signal?: AbortSignal;
   timeoutMs?: number;
   /** Called after writing bytes. Counts can reset when a server forces a restart. */
@@ -67,8 +71,13 @@ function httpUrl(value: string | URL, base?: URL): URL {
   return url;
 }
 
+function urlScope(url: URL): string {
+  return url.origin + url.pathname;
+}
+
 function pin(options: VerifiedDownloadOptions) {
-  const { expectedBytes, digest, timeoutMs, onProgress } = options;
+  const { expectedBytes, digest, timeoutMs, onProgress, sourceId, redirect } =
+    options;
   if (
     !Number.isSafeInteger(expectedBytes) ||
     expectedBytes < 0 ||
@@ -76,11 +85,16 @@ function pin(options: VerifiedDownloadOptions) {
       (!Number.isInteger(timeoutMs) ||
         timeoutMs < 0 ||
         timeoutMs > 0x7fff_ffff)) ||
-    (onProgress !== undefined && typeof onProgress !== 'function')
+    (onProgress !== undefined && typeof onProgress !== 'function') ||
+    (redirect !== undefined && redirect !== 'error') ||
+    (sourceId !== undefined &&
+      (typeof sourceId !== 'string' ||
+        sourceId.length === 0 ||
+        sourceId.length > 1_024))
   ) {
     throw new VerifiedDownloadError(
       'invalid-options',
-      'The expected size, timeout, or progress callback is invalid.',
+      'The download size, timeout, progress callback, source identity, or redirect policy is invalid.',
     );
   }
 
@@ -121,12 +135,14 @@ function pin(options: VerifiedDownloadOptions) {
     return {
       url,
       headers,
+      rejectRedirects: redirect === 'error',
       source: sourceFingerprint(
         JSON.stringify([
-          url.href,
+          sourceId === undefined ? url.href : [urlScope(url), sourceId],
           expectedBytes,
           algorithm,
           expectedDigest.toString('hex'),
+          ...(redirect ? [redirect] : []),
         ]),
       ),
       algorithm,
@@ -145,7 +161,7 @@ type DownloadPin = ReturnType<typeof pin>;
 type RangeRequest = { offset: number; etag: string };
 
 async function request(
-  { url, headers: initialHeaders, signal }: DownloadPin,
+  { url, headers: initialHeaders, signal, rejectRedirects }: DownloadPin,
   range?: RangeRequest,
 ): Promise<Response> {
   const headers = new Headers(initialHeaders);
@@ -167,6 +183,12 @@ async function request(
     if (!redirectStatuses.has(response.status)) return response;
 
     await releaseBody(response);
+    if (rejectRedirects) {
+      throw new VerifiedDownloadError(
+        'http',
+        'The download redirect was refused.',
+      );
+    }
     const location = response.headers.get('location');
     let next: URL;
     try {
@@ -369,7 +391,7 @@ async function receive(
 
     try {
       const etag = strongEtag(response.headers.get('etag'));
-      const endpoint = sourceFingerprint(response.url);
+      const endpoint = sourceFingerprint(urlScope(new URL(response.url)));
       if (
         range &&
         (response.status === 416 ||

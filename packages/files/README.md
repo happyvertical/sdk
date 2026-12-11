@@ -156,23 +156,31 @@ successful verification. It returns the resolved path and the total and
 reused byte counts. HTTP responses must use identity content encoding.
 
 The storage root must be an existing private directory on a local filesystem.
-Use it only from processes on the same host, with no concurrent writes to
-its directories or internal state outside this API. The destination is a
+Concurrent callers must share a host and process namespace. Keep writes to
+the download paths and internal state within this API. The destination is a
 slash-separated relative path. Parent directories are created as needed,
 and symbolic links in the destination path or state files are rejected.
 Names beginning with `.hv-download-` are reserved for transfer state. A
 competing call for the same destination receives the retryable `busy` error.
-A later process can recover a ticket left by a dead downloader.
+A later process can recover a ticket left by a dead downloader, even if the
+operating system has reassigned that PID. When the start time of another
+live PID is unavailable, its ticket stays busy until that PID exits.
 
-An interrupted download resumes only when its pinned source and effective
-endpoint match and the server supplies the same strong HTTP ETag. The
+An interrupted download resumes only when its pinned source matches, the
+effective URL has the same origin and pathname, and the server supplies the
+same strong HTTP ETag. Redirected transfers can resume across rotating query
+parameters. By default the initial URL includes its query when
+identifying the source. For a directly supplied URL whose signed query
+changes, set the same `sourceId` on retries for that artifact. Its initial
+origin and pathname must still match. The
 downloader sends `Range` and `If-Range` and validates the returned range
 before appending. A full response, changed representation or HTTP 416
 causes a fresh transfer. An endpoint without a strong ETag starts over on
 retry. Partial state stores source fingerprints and the origin's ETag, which
 must be a representation validator. Request URLs and caller headers are
 never stored verbatim. Caller headers are forwarded only on same-origin
-redirects.
+redirects. Set `redirect: 'error'` to refuse redirects at the initial server and
+resume only from downloads started under that policy.
 
 Progress counts bytes written to the partial file, including a reused
 prefix. Counts can reset if the server requires a fresh transfer, and reaching
