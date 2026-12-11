@@ -63,6 +63,20 @@ for await (const chunk of ai.stream([
 }
 ```
 
+## Bifrost smoke test
+
+Set `BIFROST_INTEGRATION=1` to opt in. Supply `BIFROST_BASE_URL` for a test
+gateway, a workspace inference key in `BIFROST_VIRTUAL_KEY`, and the exact
+chat model ID returned by that gateway in `BIFROST_MODEL`. Run the test from
+the SDK root:
+
+```bash
+pnpm --filter @happyvertical/ai test src/bifrost.integration.test.ts
+```
+
+The test lists models and makes one bounded chat request using the configured
+model. It skips when the opt-in flag is absent.
+
 ## Explicit Responses API transport
 
 OpenAI and Bifrost default to Chat Completions. Select the Responses wire API
