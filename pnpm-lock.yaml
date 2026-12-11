@@ -492,15 +492,15 @@ importers:
       '@aws-sdk/client-s3':
         specifier: ^3.1034.0
         version: 3.1034.0
+      '@googleapis/drive':
+        specifier: ^8.14.0
+        version: 8.16.0
       '@happyvertical/utils':
         specifier: workspace:*
         version: link:../utils
       google-auth-library:
         specifier: ^9.15.1
         version: 9.15.1
-      googleapis:
-        specifier: ^144.0.0
-        version: 144.0.0
     devDependencies:
       '@testing-library/jest-dom':
         specifier: 6.9.1
@@ -3342,6 +3342,10 @@ packages:
     peerDependenciesMeta:
       '@modelcontextprotocol/sdk':
         optional: true
+
+  '@googleapis/drive@8.16.0':
+    resolution: {integrity: sha512-Xi2mMrUTQ+gsfyouRGd0pfnL+jjg4n4sjKsJruM1y4DknuRfdSBTk5E//WrL0YJ/CqpcBgyd7L8DvaPRtxZD3Q==}
+    engines: {node: '>=12.0.0'}
 
   '@googlemaps/google-maps-services-js@3.4.2':
     resolution: {integrity: sha512-QjxiJSt8woyPaaQIUUDNL1nRfCEXTiv8KfJSNq/YzKEUVXABT75GLG+Zo267UwOcq70n8OsZbaro5VrY962mJg==}
@@ -9016,10 +9020,6 @@ packages:
   googleapis-common@8.0.1:
     resolution: {integrity: sha512-eCzNACUXPb1PW5l0ULTzMHaL/ltPRADoPgjBlT8jWsTbxkCp6siv+qKJ/1ldaybCthGwsYFYallF7u9AkU4L+A==}
     engines: {node: '>=18.0.0'}
-
-  googleapis@144.0.0:
-    resolution: {integrity: sha512-ELcWOXtJxjPX4vsKMh+7V+jZvgPwYMlEhQFiu2sa9Qmt5veX8nwXPksOWGGN6Zk4xCiLygUyaz7xGtcMO+Onxw==}
-    engines: {node: '>=14.0.0'}
 
   googleapis@170.1.0:
     resolution: {integrity: sha512-RLbc7yG6qzZqvAmGcgjvNIoZ7wpcCFxtc+HN+46etxDrlO4a8l5Cb7NxNQGhV91oRmL7mt56VoRoypAtEQEIKg==}
@@ -17698,6 +17698,13 @@ snapshots:
       - supports-color
       - utf-8-validate
 
+  '@googleapis/drive@8.16.0':
+    dependencies:
+      googleapis-common: 7.2.0
+    transitivePeerDependencies:
+      - encoding
+      - supports-color
+
   '@googlemaps/google-maps-services-js@3.4.2':
     dependencies:
       '@googlemaps/url-signature': 1.0.40
@@ -23827,14 +23834,6 @@ snapshots:
       qs: 6.15.0
       url-template: 2.0.8
     transitivePeerDependencies:
-      - supports-color
-
-  googleapis@144.0.0:
-    dependencies:
-      google-auth-library: 9.15.1
-      googleapis-common: 7.2.0
-    transitivePeerDependencies:
-      - encoding
       - supports-color
 
   googleapis@170.1.0:
