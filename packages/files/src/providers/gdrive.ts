@@ -174,12 +174,12 @@ export class GoogleDriveProvider extends BaseFilesystemProvider {
   private async getDrive(): Promise<any> {
     if (this.drive) return this.drive;
 
-    const { google } = await import('googleapis');
+    const { drive } = await import('@googleapis/drive');
+    const { GoogleAuth, OAuth2Client } = await import('google-auth-library');
 
     let auth: any;
 
     if (this.options.serviceAccountKey) {
-      const { GoogleAuth } = await import('google-auth-library');
       const key = JSON.parse(this.options.serviceAccountKey);
       auth = new GoogleAuth({
         credentials: key,
@@ -192,7 +192,7 @@ export class GoogleDriveProvider extends BaseFilesystemProvider {
       this.options.clientSecret &&
       this.options.refreshToken
     ) {
-      const oauth2 = new google.auth.OAuth2(
+      const oauth2 = new OAuth2Client(
         this.options.clientId,
         this.options.clientSecret,
       );
@@ -202,7 +202,7 @@ export class GoogleDriveProvider extends BaseFilesystemProvider {
       });
       auth = oauth2;
     } else if (this.options.accessToken) {
-      const oauth2 = new google.auth.OAuth2();
+      const oauth2 = new OAuth2Client();
       oauth2.setCredentials({ access_token: this.options.accessToken });
       auth = oauth2;
     } else {
@@ -214,7 +214,7 @@ export class GoogleDriveProvider extends BaseFilesystemProvider {
       );
     }
 
-    this.drive = google.drive({ version: 'v3', auth });
+    this.drive = drive({ version: 'v3', auth });
     return this.drive;
   }
 

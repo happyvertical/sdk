@@ -355,4 +355,4 @@ const files = await listFiles('/path/to/dir', { match: /\.json$/ });
 ## Dependencies
 
 - `@happyvertical/utils` — temp directory management
-- `googleapis` / `google-auth-library` — Google Drive provider
+- `@googleapis/drive` / `google-auth-library` — the Google Drive provider loads the Drive-specific API client on first use. SSR bundlers can include the provider without pulling in the full Google APIs catalog.

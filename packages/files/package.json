@@ -31,9 +31,9 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1034.0",
+    "@googleapis/drive": "^8.14.0",
     "@happyvertical/utils": "workspace:*",
-    "google-auth-library": "^9.15.1",
-    "googleapis": "^144.0.0"
+    "google-auth-library": "^9.15.1"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "6.9.1",

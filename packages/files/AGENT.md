@@ -27,7 +27,7 @@ pnpm --filter @happyvertical/files clean
 ## Ecosystem Relationships
 - Provides: File system utilities for local and remote file operations, Browser-safe ZIP manifest inspection via @happyvertical/files/archive, Verified resumable HTTP downloads via @happyvertical/files/download
 - Implements: none
-- Requires: @happyvertical/utils, @aws-sdk/client-s3, google-auth-library, googleapis
+- Requires: @happyvertical/utils, @aws-sdk/client-s3, @googleapis/drive, google-auth-library
 - Stability: stable (Primary package surface is described as implemented and production-oriented.)
 <!-- END AGENT:GENERATED -->
 

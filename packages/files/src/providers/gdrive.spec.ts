@@ -11,7 +11,7 @@ import {
 } from '../shared/types';
 
 // ---------------------------------------------------------------------------
-// Mock googleapis + google-auth-library
+// Mock the Drive client and its authentication library.
 // ---------------------------------------------------------------------------
 
 const mockFilesList = vi.fn();
@@ -22,37 +22,32 @@ const mockFilesUpdate = vi.fn();
 const mockFilesCopy = vi.fn();
 const mockFilesExport = vi.fn();
 
-vi.mock('googleapis', () => {
-  // Use a real function (not arrow) so it can be called with `new`
-  function oAuth2() {
-    return { setCredentials: vi.fn() };
-  }
-
-  return {
-    google: {
-      auth: { OAuth2: oAuth2 },
-      drive: vi.fn().mockReturnValue({
-        files: {
-          list: (...args: any[]) => mockFilesList(...args),
-          get: (...args: any[]) =>
-            ['root', 'drive-root'].includes(args[0].fileId) && !args[0].alt
-              ? mockRootGet(...args)
-              : mockFilesGet(...args),
-          create: (...args: any[]) => mockFilesCreate(...args),
-          update: (...args: any[]) => mockFilesUpdate(...args),
-          copy: (...args: any[]) => mockFilesCopy(...args),
-          export: (...args: any[]) => mockFilesExport(...args),
-        },
-      }),
+vi.mock('@googleapis/drive', () => ({
+  drive: vi.fn().mockReturnValue({
+    files: {
+      list: (...args: any[]) => mockFilesList(...args),
+      get: (...args: any[]) =>
+        ['root', 'drive-root'].includes(args[0].fileId) && !args[0].alt
+          ? mockRootGet(...args)
+          : mockFilesGet(...args),
+      create: (...args: any[]) => mockFilesCreate(...args),
+      update: (...args: any[]) => mockFilesUpdate(...args),
+      copy: (...args: any[]) => mockFilesCopy(...args),
+      export: (...args: any[]) => mockFilesExport(...args),
     },
-  };
-});
+  }),
+}));
 
 vi.mock('google-auth-library', () => {
   function googleAuth() {
     return {};
   }
-  return { GoogleAuth: googleAuth };
+
+  function oAuth2Client() {
+    return { setCredentials: vi.fn() };
+  }
+
+  return { GoogleAuth: googleAuth, OAuth2Client: oAuth2Client };
 });
 
 import { GoogleDriveProvider } from './gdrive';
