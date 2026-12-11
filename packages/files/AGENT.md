@@ -25,7 +25,7 @@ pnpm --filter @happyvertical/files clean
 - If failures span multiple packages or Turborepo ordering looks wrong, run `pnpm build` and `pnpm typecheck` from the repo root before retrying package-scoped commands.
 
 ## Ecosystem Relationships
-- Provides: File system utilities for local and remote file operations, Browser-safe ZIP manifest inspection via @happyvertical/files/archive
+- Provides: File system utilities for local and remote file operations, Browser-safe ZIP manifest inspection via @happyvertical/files/archive, Verified resumable HTTP downloads via @happyvertical/files/download
 - Implements: none
 - Requires: @happyvertical/utils, @aws-sdk/client-s3, google-auth-library, googleapis
 - Stability: stable (Primary package surface is described as implemented and production-oriented.)
