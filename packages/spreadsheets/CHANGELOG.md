@@ -1,5 +1,12 @@
 # @happyvertical/spreadsheets
 
+## 0.124.0
+
+### Patch Changes
+
+- Updated dependencies [e6940d3]
+  - @happyvertical/files@0.124.0
+
 ## 0.123.0
 
 ### Patch Changes
