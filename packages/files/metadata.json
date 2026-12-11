@@ -8,7 +8,8 @@
   "description": "File system utilities for local and remote file operations",
   "provides": [
     "File system utilities for local and remote file operations",
-    "Browser-safe ZIP manifest inspection via @happyvertical/files/archive"
+    "Browser-safe ZIP manifest inspection via @happyvertical/files/archive",
+    "Verified resumable HTTP downloads via @happyvertical/files/download"
   ],
   "implements": [],
   "requires": {

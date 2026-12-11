@@ -14,6 +14,7 @@ import { basename, dirname, join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
+import { buildFetchSignal } from './fetch-signal.js';
 
 export interface FetchToFileOptions extends RequestInit {
   /** Optional timeout in milliseconds */
@@ -318,22 +319,6 @@ async function rateLimitedFetch(
 ): Promise<Response> {
   await rateLimiter.waitForNext(url);
   return fetch(url, options);
-}
-
-function buildFetchSignal(
-  timeout: number | undefined,
-  signal: AbortSignal | null | undefined,
-): AbortSignal | undefined {
-  if (timeout == null) {
-    return signal ?? undefined;
-  }
-
-  const timeoutSignal = AbortSignal.timeout(timeout);
-  if (!signal) {
-    return timeoutSignal;
-  }
-
-  return AbortSignal.any([signal, timeoutSignal]);
 }
 
 function assertOkResponse(response: Response, url: string): void {

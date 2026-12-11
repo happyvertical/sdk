@@ -10,6 +10,10 @@
       "import": "./dist/index.js",
       "types": "./dist/index.d.ts"
     },
+    "./download": {
+      "types": "./dist/download.d.ts",
+      "node": "./dist/download.js"
+    },
     "./archive": {
       "types": "./dist/archive.d.ts",
       "default": "./dist/archive.js"
