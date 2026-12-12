@@ -1,5 +1,13 @@
 # @happyvertical/utils
 
+## 0.124.1
+
+### Patch Changes
+
+- ### Bug Fixes
+
+  - keep the full Google API catalog out of SSR bundles (#1633) (files)
+
 ## 0.124.0
 
 ## 0.123.0

@@ -1,5 +1,11 @@
 # @happyvertical/spreadsheets
 
+## 0.124.1
+
+### Patch Changes
+
+- @happyvertical/files@0.124.1
+
 ## 0.124.0
 
 ### Patch Changes

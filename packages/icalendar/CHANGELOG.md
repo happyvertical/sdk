@@ -1,5 +1,7 @@
 # @happyvertical/icalendar
 
+## 0.124.1
+
 ## 0.124.0
 
 ## 0.123.0

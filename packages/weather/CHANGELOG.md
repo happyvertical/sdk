@@ -1,5 +1,12 @@
 # @happyvertical/weather
 
+## 0.124.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @happyvertical/utils@0.124.1
+
 ## 0.124.0
 
 ### Patch Changes
