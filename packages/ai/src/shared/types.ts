@@ -1386,6 +1386,10 @@ export interface AICapabilities {
    */
   decisions?: boolean;
   /**
+   * Whether the provider advertises native JSON Schema output for chat.
+   */
+  jsonSchema?: boolean;
+  /**
    * Whether the provider supports chat completions
    */
   chat: boolean;

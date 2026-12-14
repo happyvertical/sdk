@@ -196,6 +196,15 @@ function normalizeHost(baseUrl?: string): string {
   return base;
 }
 
+function mapResponseFormat(
+  responseFormat: ChatOptions['responseFormat'],
+): 'json' | Record<string, unknown> | undefined {
+  if (responseFormat?.type === 'json_schema') {
+    return responseFormat.json_schema.schema;
+  }
+  return responseFormat?.type === 'json_object' ? 'json' : undefined;
+}
+
 function isEmbeddingModel(modelId: string): boolean {
   return /(?:^|[-_:/])(?:embed|embedding)|nomic-embed|mxbai-embed/i.test(
     modelId,
@@ -854,8 +863,7 @@ export class OllamaProvider implements AIInterface {
           model,
           messages: await this.mapMessagesToOllama(messages, controls.signal),
           stream: false,
-          format:
-            options.responseFormat?.type === 'json_object' ? 'json' : undefined,
+          format: mapResponseFormat(options.responseFormat),
           tools: this.mapTools(options.tools, options.toolChoice),
           think: this.mapThink(options),
           keep_alive: this.options.keepAlive,
@@ -1297,8 +1305,7 @@ export class OllamaProvider implements AIInterface {
           model,
           messages: await this.mapMessagesToOllama(messages, controls.signal),
           stream: true,
-          format:
-            options.responseFormat?.type === 'json_object' ? 'json' : undefined,
+          format: mapResponseFormat(options.responseFormat),
           tools: this.mapTools(options.tools, options.toolChoice),
           think: this.mapThink(options),
           keep_alive: this.options.keepAlive,
@@ -1436,7 +1443,11 @@ export class OllamaProvider implements AIInterface {
   }
 
   async getCapabilities(): Promise<AICapabilities> {
-    return { ...OLLAMA_CAPABILITIES };
+    const hostname = URL.parse(this.host)?.hostname;
+    return {
+      ...OLLAMA_CAPABILITIES,
+      jsonSchema: Boolean(hostname && hostname !== 'ollama.com'),
+    };
   }
 
   // ============================================================================

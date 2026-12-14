@@ -1329,6 +1329,7 @@ describe('Ollama Provider', () => {
       fineTuning: false,
       imageEmbeddings: true,
       imageGeneration: true,
+      jsonSchema: true,
       videoGeneration: false,
       tts: false,
       voiceCloning: false,

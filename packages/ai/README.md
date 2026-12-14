@@ -1557,5 +1557,14 @@ and message options. OpenAI-compatible providers pass `responseFormat: {
   type: 'json_schema', json_schema: { name, schema, description?, strict? }
 }` to the API unchanged. Schema enforcement depends on the selected provider;
 this type does not add support to providers that do not implement that format.
+
+Native Ollama sends the `json_schema.schema` object as the `format` field to
+[Ollama's chat endpoint](https://docs.ollama.com/api/chat) for both `chat()` and
+`stream()`. The adapter sends `format: 'json'` for `json_object` and omits
+`format` for text. The adapter advertises `getCapabilities().jsonSchema === true`
+for local and self-hosted endpoints. Use an Ollama server that supports
+[structured outputs](https://docs.ollama.com/capabilities/structured-outputs).
+The adapter reports `jsonSchema: false` for Ollama Cloud at `ollama.com`.
+
 Automatic length continuation is disabled for JSON schema output, as it is for
 JSON-object output, so truncated structured responses are never concatenated.
