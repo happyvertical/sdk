@@ -13,6 +13,15 @@
     ".": {
       "import": "./dist/index.js",
       "types": "./dist/index.d.ts"
+    },
+    "./capability-catalog": {
+      "types": "./dist/capability-catalog.d.ts",
+      "import": "./dist/capability-catalog.js"
+    },
+    "./capability-catalog.json": "./dist/capability-catalog.json",
+    "./review-reuse": {
+      "types": "./dist/review-reuse.d.ts",
+      "import": "./dist/review-reuse.js"
     }
   },
   "files": [
@@ -48,11 +57,12 @@
     "@happyvertical/ai": "workspace:*",
     "@happyvertical/files": "workspace:*",
     "@happyvertical/utils": "workspace:*",
-    "@modelcontextprotocol/sdk": "1.29.0"
+    "@modelcontextprotocol/sdk": "1.29.0",
+    "ignore": "7.0.5",
+    "typescript": "5.9.3"
   },
   "devDependencies": {
     "@types/node": "25.0.10",
-    "typescript": "5.9.3",
     "vite": "8.1.4",
     "vite-plugin-dts": "4.5.4",
     "vitest": "4.1.10"

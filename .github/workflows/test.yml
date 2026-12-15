@@ -62,7 +62,9 @@ jobs:
           github-packages-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Validate CI scripts and shared test configuration
-        run: pnpm test:ci-scripts
+        run: |
+          pnpm test:ci-scripts
+          pnpm run agent:check
 
       - name: Run exhaustive build, typecheck, lint, tests, and optional adapters
         id: exhaustive
@@ -70,8 +72,8 @@ jobs:
         run: |
           pnpm turbo run build typecheck lint test test:optional \
             --filter='!@happyvertical/docs' --concurrency=2
+          node scripts/build-capability-catalog.mjs
           pnpm run validate-build
-          pnpm run agent:check
         env:
           NODE_ENV: test
           TURBO_FORCE: 'true'

@@ -104,7 +104,7 @@ describe('model and factory', () => {
   });
   it('rejects unknown formats and invalid limits without echoing input', async () => {
     await expect(
-      getSpreadsheets({ type: 'secret-format' } as never),
+      getSpreadsheets({ type: 'xls' } as never),
     ).rejects.toMatchObject({
       code: 'UNSUPPORTED_FORMAT',
       message: 'Supported spreadsheet types: xlsx, csv.',

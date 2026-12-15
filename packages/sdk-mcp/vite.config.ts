@@ -11,6 +11,8 @@ export default defineConfig({
     lib: {
       entry: {
         index: resolve(packageDir, 'src/index.ts'),
+        'capability-catalog': resolve(packageDir, 'src/capability-catalog.ts'),
+        'review-reuse': resolve(packageDir, 'src/review-reuse.ts'),
         ...(existsSync(agentContextEntry)
           ? { 'cli/claude-context': agentContextEntry }
           : {}),
@@ -30,6 +32,8 @@ export default defineConfig({
         '@happyvertical/ai',
         '@happyvertical/files',
         '@happyvertical/utils',
+        'ignore',
+        'typescript',
         /^node:.*/, // Externalize all Node.js built-in modules
       ],
     },

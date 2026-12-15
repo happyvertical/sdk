@@ -1,0 +1,27 @@
+{
+  "capabilities": [
+    {
+      "id": "email.send",
+      "title": "Send email with a configured provider",
+      "aliases": [
+        "send email",
+        "send an email",
+        "send invoice email",
+        "email an invoice",
+        "email delivery",
+        "smtp send"
+      ],
+      "effects": [
+        "external-write"
+      ],
+      "exportKey": ".",
+      "symbol": "getEmailClient",
+      "member": "send",
+      "example": {
+        "id": "jmap-email-send",
+        "path": "test/jmap.test.ts"
+      },
+      "memberAccess": "awaited-factory-result"
+    }
+  ]
+}

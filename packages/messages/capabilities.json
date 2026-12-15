@@ -1,0 +1,23 @@
+{
+  "capabilities": [
+    {
+      "id": "message.send-slack",
+      "title": "Send a Slack message",
+      "aliases": ["send slack", "send slack message", "send a slack message", "post to slack", "slack messaging"],
+      "effects": ["external-write"],
+      "exportKey": ".",
+      "symbol": "getMessageClient",
+      "member": "send",
+      "memberAccess": "awaited-factory-result",
+      "example": { "id": "slack-message-adapter", "path": "test/index.spec.ts" }
+    }
+  ],
+  "verifiedAbsences": [
+    {
+      "id": "message.send-sms",
+      "aliases": ["does @happyvertical/messages send sms", "@happyvertical/messages send sms"],
+      "reason": "The getMessageClient factory supports Slack, Twitter and Email.",
+      "evidencePath": "test/index.spec.ts"
+    }
+  ]
+}

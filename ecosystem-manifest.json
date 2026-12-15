@@ -482,7 +482,34 @@
       },
       "keywords": [
         "email"
-      ]
+      ],
+      "capabilityDefinitions": {
+        "capabilities": [
+          {
+            "id": "email.send",
+            "title": "Send email with a configured provider",
+            "aliases": [
+              "send email",
+              "send an email",
+              "send invoice email",
+              "email an invoice",
+              "email delivery",
+              "smtp send"
+            ],
+            "effects": [
+              "external-write"
+            ],
+            "exportKey": ".",
+            "symbol": "getEmailClient",
+            "member": "send",
+            "example": {
+              "id": "jmap-email-send",
+              "path": "test/jmap.test.ts"
+            },
+            "memberAccess": "awaited-factory-result"
+          }
+        ]
+      }
     },
     {
       "name": "@happyvertical/encryption",
@@ -584,7 +611,34 @@
       },
       "keywords": [
         "files"
-      ]
+      ],
+      "capabilityDefinitions": {
+        "capabilities": [
+          {
+            "id": "storage.s3-read",
+            "title": "Read files from S3-compatible storage",
+            "aliases": [
+              "s3 storage",
+              "read s3",
+              "read from s3",
+              "s3 object storage",
+              "minio storage",
+              "aws s3 filesystem"
+            ],
+            "effects": [
+              "external-read"
+            ],
+            "exportKey": ".",
+            "symbol": "getFilesystem",
+            "member": "read",
+            "memberAccess": "awaited-factory-result",
+            "example": {
+              "id": "s3-filesystem-provider",
+              "path": "src/providers/s3.spec.ts"
+            }
+          }
+        ]
+      }
     },
     {
       "name": "@happyvertical/geo",
@@ -1005,7 +1059,44 @@
       },
       "keywords": [
         "messages"
-      ]
+      ],
+      "capabilityDefinitions": {
+        "capabilities": [
+          {
+            "id": "message.send-slack",
+            "title": "Send a Slack message",
+            "aliases": [
+              "send slack",
+              "send slack message",
+              "send a slack message",
+              "post to slack",
+              "slack messaging"
+            ],
+            "effects": [
+              "external-write"
+            ],
+            "exportKey": ".",
+            "symbol": "getMessageClient",
+            "member": "send",
+            "memberAccess": "awaited-factory-result",
+            "example": {
+              "id": "slack-message-adapter",
+              "path": "test/index.spec.ts"
+            }
+          }
+        ],
+        "verifiedAbsences": [
+          {
+            "id": "message.send-sms",
+            "aliases": [
+              "does @happyvertical/messages send sms",
+              "@happyvertical/messages send sms"
+            ],
+            "reason": "The getMessageClient factory supports Slack, Twitter and Email.",
+            "evidencePath": "test/index.spec.ts"
+          }
+        ]
+      }
     },
     {
       "name": "@happyvertical/payments",
@@ -1050,7 +1141,33 @@
       },
       "keywords": [
         "payments"
-      ]
+      ],
+      "capabilityDefinitions": {
+        "capabilities": [
+          {
+            "id": "payment.stripe-checkout",
+            "title": "Create a Stripe Checkout payment option",
+            "aliases": [
+              "stripe checkout",
+              "stripe hosted checkout",
+              "create checkout session",
+              "create a stripe checkout",
+              "collect payment with stripe"
+            ],
+            "effects": [
+              "external-write"
+            ],
+            "exportKey": "./stripe",
+            "symbol": "StripeAdapter",
+            "member": "createPaymentOption",
+            "example": {
+              "id": "stripe-checkout-option",
+              "path": "src/stripe.test.ts"
+            },
+            "memberAccess": "class-instance"
+          }
+        ]
+      }
     },
     {
       "name": "@happyvertical/projects",
@@ -1182,7 +1299,9 @@
         ],
         "externalHappyVertical": [],
         "external": [
-          "@modelcontextprotocol/sdk"
+          "@modelcontextprotocol/sdk",
+          "ignore",
+          "typescript"
         ]
       },
       "dependents": [],
@@ -1426,7 +1545,46 @@
       },
       "keywords": [
         "spreadsheets"
-      ]
+      ],
+      "capabilityDefinitions": {
+        "capabilities": [
+          {
+            "id": "spreadsheet.read-xlsx",
+            "title": "Read an XLSX workbook",
+            "aliases": [
+              "read xlsx",
+              "parse xlsx",
+              "open xlsx",
+              "read an xlsx",
+              "read excel workbook",
+              "read an excel workbook",
+              "can the sdk read xlsx"
+            ],
+            "effects": [
+              "read"
+            ],
+            "exportKey": ".",
+            "symbol": "getSpreadsheets",
+            "member": "read",
+            "example": {
+              "id": "xlsx-workbook-roundtrip",
+              "path": "src/spreadsheets.test.ts"
+            },
+            "memberAccess": "awaited-factory-result"
+          }
+        ],
+        "verifiedAbsences": [
+          {
+            "id": "spreadsheet.read-legacy-xls",
+            "aliases": [
+              "does @happyvertical/spreadsheets read legacy xls",
+              "@happyvertical/spreadsheets read legacy xls"
+            ],
+            "reason": "The getSpreadsheets factory supports XLSX and CSV.",
+            "evidencePath": "src/spreadsheets.test.ts"
+          }
+        ]
+      }
     },
     {
       "name": "@happyvertical/sql",

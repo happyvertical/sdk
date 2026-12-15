@@ -1,0 +1,27 @@
+{
+  "capabilities": [
+    {
+      "id": "storage.s3-read",
+      "title": "Read files from S3-compatible storage",
+      "aliases": [
+        "s3 storage",
+        "read s3",
+        "read from s3",
+        "s3 object storage",
+        "minio storage",
+        "aws s3 filesystem"
+      ],
+      "effects": [
+        "external-read"
+      ],
+      "exportKey": ".",
+      "symbol": "getFilesystem",
+      "member": "read",
+      "memberAccess": "awaited-factory-result",
+      "example": {
+        "id": "s3-filesystem-provider",
+        "path": "src/providers/s3.spec.ts"
+      }
+    }
+  ]
+}
