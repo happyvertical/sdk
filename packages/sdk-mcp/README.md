@@ -1,6 +1,6 @@
 # @happyvertical/sdk-mcp
 
-MCP server for the HAVE SDK that routes developer queries to package documentation. It scans each package's `AGENT.md` file at startup, builds a keyword-indexed registry, and exposes three MCP tools: `ask` (AI-powered Q&A), `list-packages`, and `get-docs`.
+MCP server for the HAVE SDK that routes developer queries to package documentation. It scans each package's `AGENT.md` file at startup, builds a keyword-indexed registry, and exposes `ask` (AI-powered Q&A), `list-packages`, `get-docs`, offline `lookup-capabilities`, and `review-reuse`.
 
 ## Installation
 
@@ -56,6 +56,25 @@ Ask a question about the SDK. Routes to relevant packages via keyword matching a
 - `query` (required) — The question to ask
 - `packages` (optional) — Explicit package names to consult instead of auto-routing
 
+### lookup-capabilities
+
+Pass a query such as `{"query":"can the SDK read xlsx?"}` to resolve a public
+SDK binding from the bundled release catalog. A match includes the package,
+public import path, exported symbol, and evidence from the release's source
+revision. The result describes the SDK catalog. Check the application's
+installed dependencies and tool permissions separately.
+
+### review-reuse
+
+Pass `{"directory":"./src"}` to look for SDK imports and potential duplicates
+in local JavaScript and TypeScript files. Each finding identifies a file and
+line, its signal, and a released SDK binding to evaluate. Signals reflect
+static evidence and can need human judgment. The tool reports incomplete
+scans explicitly and requires no AI setup.
+
+The same scan is available as `reviewReuse(directory, catalog.capabilities)`
+from `@happyvertical/sdk-mcp/review-reuse`.
+
 ### list-packages
 
 List all discovered SDK packages with descriptions and keywords. No parameters.
@@ -69,6 +88,38 @@ Get the full AGENT.md content for a specific package.
   "packageName": "ai"
 }
 ```
+
+## Capability catalog
+
+Read the catalog with a JSON import in Node.js 24 or resolve
+`@happyvertical/sdk-mcp/capability-catalog.json` as a package export and read it
+as data. The JSON can be copied into consumer tests.
+
+```js
+import catalog from '@happyvertical/sdk-mcp/capability-catalog.json' with { type: 'json' };
+import { lookupCapabilities } from '@happyvertical/sdk-mcp/capability-catalog';
+
+const result = lookupCapabilities('read xlsx');
+```
+
+Schema v1 includes the catalog producer's version and source revision, an
+inventory of publishable SDK workspace packages and Node import export keys,
+and a partial set of verified intent bindings. Explicit package-scoped
+absences use the `verifiedAbsences` list. Other unmatched intents return
+`unknown` with a `partial-coverage` diagnostic. The reader also reports
+missing, incomplete, corrupt and unsupported inputs. Each package row has its own version.
+
+A binding names a module export. A `member` with `awaited-factory-result`
+selects a method on the awaited result of calling the export.
+`class-instance` selects an instance method on an exported class. The digest
+is SHA-256 of the compact UTF-8 JSON payload with `digest` removed and object
+keys recursively sorted. Arrays preserve their published order.
+
+Add curated intents in the owning package's `capabilities.json` and refresh
+the ecosystem manifest with `pnpm agent:sync`. The root `pnpm build` verifies
+the bindings against built package declarations before writing the release
+catalog. Run `pnpm test:capability-packed` after the root build to verify the npm
+export and bindings from packed package files in a clean consumer.
 
 ## How It Works
 

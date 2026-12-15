@@ -1,0 +1,39 @@
+{
+  "capabilities": [
+    {
+      "id": "spreadsheet.read-xlsx",
+      "title": "Read an XLSX workbook",
+      "aliases": [
+        "read xlsx",
+        "parse xlsx",
+        "open xlsx",
+        "read an xlsx",
+        "read excel workbook",
+        "read an excel workbook",
+        "can the sdk read xlsx"
+      ],
+      "effects": [
+        "read"
+      ],
+      "exportKey": ".",
+      "symbol": "getSpreadsheets",
+      "member": "read",
+      "example": {
+        "id": "xlsx-workbook-roundtrip",
+        "path": "src/spreadsheets.test.ts"
+      },
+      "memberAccess": "awaited-factory-result"
+    }
+  ],
+  "verifiedAbsences": [
+    {
+      "id": "spreadsheet.read-legacy-xls",
+      "aliases": [
+        "does @happyvertical/spreadsheets read legacy xls",
+        "@happyvertical/spreadsheets read legacy xls"
+      ],
+      "reason": "The getSpreadsheets factory supports XLSX and CSV.",
+      "evidencePath": "src/spreadsheets.test.ts"
+    }
+  ]
+}

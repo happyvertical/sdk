@@ -7,6 +7,10 @@ import {
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 
+import {
+  lookupCapabilities,
+  readCapabilityCatalog,
+} from './capability-catalog.js';
 import { type AskInput, ask } from './tools/ask.js';
 import { getDocs } from './tools/get-docs.js';
 import { listPackages } from './tools/list-packages.js';
@@ -61,6 +65,26 @@ class SDKMCPServer {
           },
         },
         {
+          name: 'lookup-capabilities',
+          description:
+            'Find public SDK capabilities by intent in the bundled release catalog. Runs offline without a provider key.',
+          inputSchema: {
+            type: 'object',
+            properties: { query: { type: 'string' } },
+            required: ['query'],
+          },
+        },
+        {
+          name: 'review-reuse',
+          description:
+            'Scan a local project for existing SDK imports and possible duplicates of released SDK capabilities. Runs offline.',
+          inputSchema: {
+            type: 'object',
+            properties: { directory: { type: 'string' } },
+            required: ['directory'],
+          },
+        },
+        {
           name: 'list-packages',
           description:
             'List all available SDK packages with their descriptions and keywords',
@@ -96,6 +120,42 @@ class SDKMCPServer {
             const input = (request.params.arguments ??
               {}) as unknown as AskInput;
             return await ask(input);
+          }
+
+          case 'lookup-capabilities': {
+            const query = request.params.arguments?.query;
+            if (typeof query !== 'string' || !query.trim()) {
+              throw new Error('lookup-capabilities requires a non-empty query');
+            }
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify(lookupCapabilities(query)),
+                },
+              ],
+            };
+          }
+
+          case 'review-reuse': {
+            const directory = request.params.arguments?.directory;
+            if (typeof directory !== 'string' || !directory.trim()) {
+              throw new Error('review-reuse requires a non-empty directory');
+            }
+            const input = readCapabilityCatalog();
+            const result = input.catalog
+              ? {
+                  ...(await (
+                    await import('./review-reuse.js')
+                  ).reviewReuse(directory, input.catalog.capabilities)),
+                  release: input.catalog.release,
+                  digest: input.catalog.digest,
+                  coverage: input.catalog.coverage,
+                }
+              : { status: 'incomplete', diagnostic: input.diagnostic };
+            return {
+              content: [{ type: 'text', text: JSON.stringify(result) }],
+            };
           }
 
           case 'list-packages': {

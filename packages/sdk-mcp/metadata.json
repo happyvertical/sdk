@@ -18,7 +18,9 @@
     ],
     "externalHappyVertical": [],
     "external": [
-      "@modelcontextprotocol/sdk"
+      "@modelcontextprotocol/sdk",
+      "ignore",
+      "typescript"
     ]
   },
   "dependents": [],

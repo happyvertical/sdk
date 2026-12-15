@@ -1,0 +1,26 @@
+{
+  "capabilities": [
+    {
+      "id": "payment.stripe-checkout",
+      "title": "Create a Stripe Checkout payment option",
+      "aliases": [
+        "stripe checkout",
+        "stripe hosted checkout",
+        "create checkout session",
+        "create a stripe checkout",
+        "collect payment with stripe"
+      ],
+      "effects": [
+        "external-write"
+      ],
+      "exportKey": "./stripe",
+      "symbol": "StripeAdapter",
+      "member": "createPaymentOption",
+      "example": {
+        "id": "stripe-checkout-option",
+        "path": "src/stripe.test.ts"
+      },
+      "memberAccess": "class-instance"
+    }
+  ]
+}

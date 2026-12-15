@@ -27,6 +27,14 @@ pnpm --filter @happyvertical/sdk-mcp clean
 ## Ecosystem Relationships
 - Provides: MCP server for HAVE SDK - Routes queries to package experts using AGENT.md files
 - Implements: none
-- Requires: @happyvertical/ai, @happyvertical/files, @happyvertical/utils, @modelcontextprotocol/sdk
+- Requires: @happyvertical/ai, @happyvertical/files, @happyvertical/utils, @modelcontextprotocol/sdk, ignore, typescript
 - Stability: stable (Primary package surface is described as implemented and production-oriented.)
 <!-- END AGENT:GENERATED -->
+
+
+## Offline discovery
+
+Call `lookup-capabilities` to find released public SDK bindings without an AI
+provider. Consumers can also import `@happyvertical/sdk-mcp/capability-catalog.json`
+as data. The catalog records release evidence. Check local installations and
+current tool permissions in the application separately.

@@ -572,6 +572,9 @@ function buildManifest({
       dependents: pkg.dependents,
       stability: pkg.stability,
       keywords: pkg.keywords,
+      ...(pkg.capabilityDefinitions && {
+        capabilityDefinitions: pkg.capabilityDefinitions,
+      }),
     })),
     relationships,
   };
@@ -622,6 +625,9 @@ async function loadPackages() {
     const packageDir = join(packagesDir, shortName);
     const packageJsonPath = join(packageDir, 'package.json');
     if (!existsSync(packageJsonPath)) continue;
+    const rawCapabilities = await readIfExists(
+      join(packageDir, 'capabilities.json'),
+    );
 
     const packageJson = JSON.parse(await readFile(packageJsonPath, 'utf8'));
     const claudeText = await readIfExists(join(packageDir, 'CLAUDE.md'));
@@ -669,6 +675,9 @@ async function loadPackages() {
     packages.push({
       shortName,
       packageName: packageJson.name,
+      capabilityDefinitions: rawCapabilities
+        ? JSON.parse(rawCapabilities)
+        : undefined,
       description,
       scripts: packageJson.scripts ?? {},
       legacyMeta: sourceMetadata,
