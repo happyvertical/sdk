@@ -1,5 +1,7 @@
 # @happyvertical/payments
 
+## 0.124.2
+
 ## 0.124.1
 
 ## 0.124.0

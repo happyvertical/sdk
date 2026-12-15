@@ -1,5 +1,12 @@
 # @happyvertical/sql
 
+## 0.124.2
+
+### Patch Changes
+
+- Updated dependencies
+  - @happyvertical/utils@0.124.2
+
 ## 0.124.1
 
 ### Patch Changes

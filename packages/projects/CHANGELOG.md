@@ -1,5 +1,12 @@
 # @happyvertical/projects
 
+## 0.124.2
+
+### Patch Changes
+
+- @happyvertical/graphql@0.124.2
+- @happyvertical/repos@0.124.2
+
 ## 0.124.1
 
 ### Patch Changes

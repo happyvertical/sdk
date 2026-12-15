@@ -1,5 +1,13 @@
 # @happyvertical/utils
 
+## 0.124.2
+
+### Patch Changes
+
+- ### Features
+
+  - ship offline capability discovery (#1643) (sdk-mcp)
+
 ## 0.124.1
 
 ### Patch Changes
