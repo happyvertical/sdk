@@ -393,7 +393,7 @@ export type AIResponseFormat =
 /**
  * Options for chat completion requests
  */
-export interface ChatOptions extends AIRequestControls {
+export interface ChatOptions extends AIRequestControls, OllamaContextOptions {
   /**
    * Model to use for completion
    */
@@ -556,7 +556,9 @@ export interface ChatOptions extends AIRequestControls {
 /**
  * Options for text completion requests (non-chat models)
  */
-export interface CompletionOptions extends AIRequestControls {
+export interface CompletionOptions
+  extends AIRequestControls,
+    OllamaContextOptions {
   /**
    * Model to use for completion
    */
@@ -780,7 +782,9 @@ export interface ImageGenerationResponse {
  * Options for simple message requests (convenience method)
  * This provides a simpler interface than chat() for single-turn interactions
  */
-export interface MessageOptions extends AIRequestControls {
+export interface MessageOptions
+  extends AIRequestControls,
+    OllamaContextOptions {
   /**
    * Model to use for completion
    */
@@ -2542,13 +2546,27 @@ export interface BifrostOptions extends BaseAIOptions {
 }
 
 /**
+ * Context controls for native Ollama text generation. A call's options take
+ * precedence over the Ollama client defaults.
+ */
+interface OllamaContextOptions {
+  /** Positive integer total context window (Ollama `num_ctx`). */
+  contextLength?: number;
+  /**
+   * Ask a compatible Ollama server to disable input truncation and context
+   * shifting. An explicit false restores the server default for this call.
+   */
+  strictContext?: boolean;
+}
+
+/**
  * Ollama provider options
  *
  * Ollama defaults to the local host at `http://localhost:11434` and can also
  * target remote hosts such as `https://ollama.com/api` when paired with an
  * API key.
  */
-export interface OllamaOptions extends BaseAIOptions {
+export interface OllamaOptions extends BaseAIOptions, OllamaContextOptions {
   type: 'ollama';
   apiKey?: string;
   baseUrl?: string;
@@ -2556,6 +2574,8 @@ export interface OllamaOptions extends BaseAIOptions {
    * Default keep-alive duration for model requests, for example `5m` or `0`.
    */
   keepAlive?: string | number;
+  /** Refuse HTTP redirects from the configured Ollama API. */
+  rejectRedirects?: boolean;
 }
 
 /**

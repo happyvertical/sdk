@@ -63,6 +63,32 @@ import { countOf, emitUsage, usageCounted, usageReported } from './usage';
 
 const DEFAULT_OLLAMA_HOST = 'http://localhost:11434';
 
+type OllamaContextOptions = Pick<
+  OllamaOptions,
+  'contextLength' | 'strictContext'
+>;
+
+function validateContextOptions(options: OllamaContextOptions): void {
+  const { contextLength, strictContext } = options;
+  if (
+    contextLength !== undefined &&
+    (!Number.isSafeInteger(contextLength) || contextLength < 1)
+  ) {
+    throw new AIError(
+      'contextLength must be a positive safe integer',
+      'AI_LIMIT_INVALID',
+      'ollama',
+    );
+  }
+  if (strictContext !== undefined && typeof strictContext !== 'boolean') {
+    throw new AIError(
+      'strictContext must be a boolean',
+      'AI_LIMIT_INVALID',
+      'ollama',
+    );
+  }
+}
+
 const OLLAMA_CAPABILITIES: AICapabilities = {
   chat: true,
   completion: true,
@@ -148,6 +174,8 @@ interface OllamaMessage {
 }
 
 interface OllamaChatResponse {
+  error?: string;
+  status?: number;
   model?: string;
   message?: OllamaMessage;
   done?: boolean;
@@ -393,7 +421,23 @@ export class OllamaProvider implements AIInterface {
     Promise<string>
   >();
 
+  /** The client can send strict context flags. Server support is separate. */
+  get supportsStrictContext(): true {
+    return true;
+  }
+
   constructor(options: OllamaOptions) {
+    validateContextOptions(options);
+    if (
+      options.rejectRedirects !== undefined &&
+      typeof options.rejectRedirects !== 'boolean'
+    ) {
+      throw new AIError(
+        'rejectRedirects must be a boolean',
+        'AI_LIMIT_INVALID',
+        'ollama',
+      );
+    }
     this.host = normalizeHost(options.baseUrl);
     this.options = normalizeBaseAIOptions({
       ...options,
@@ -481,6 +525,7 @@ export class OllamaProvider implements AIInterface {
       headers: this.buildHeaders(),
       body: body ? JSON.stringify(body) : undefined,
       signal: options.signal,
+      ...(this.options.rejectRedirects ? { redirect: 'error' } : {}),
     });
 
     if (!response.ok) {
@@ -500,6 +545,7 @@ export class OllamaProvider implements AIInterface {
       headers: this.buildHeaders(true),
       body: JSON.stringify(body),
       signal,
+      ...(this.options.rejectRedirects ? { redirect: 'error' } : {}),
     });
 
     if (!response.ok) {
@@ -787,14 +833,23 @@ export class OllamaProvider implements AIInterface {
     }));
   }
 
-  private buildRuntimeOptions(options: {
-    maxTokens?: number;
-    temperature?: number;
-    topP?: number;
-    stop?: string | string[];
-    seed?: number;
-  }): Record<string, unknown> | undefined {
+  private buildGenerationOptions(
+    options: OllamaContextOptions & {
+      maxTokens?: number;
+      temperature?: number;
+      topP?: number;
+      stop?: string | string[];
+      seed?: number;
+    },
+  ) {
+    validateContextOptions(options);
     const runtimeOptions: Record<string, unknown> = {};
+    const contextLength = options.contextLength ?? this.options.contextLength;
+    const strictContext = options.strictContext ?? this.options.strictContext;
+
+    if (contextLength !== undefined) {
+      runtimeOptions.num_ctx = contextLength;
+    }
 
     if (typeof options.maxTokens === 'number') {
       runtimeOptions.num_predict = options.maxTokens;
@@ -814,7 +869,34 @@ export class OllamaProvider implements AIInterface {
       runtimeOptions.seed = options.seed;
     }
 
-    return Object.keys(runtimeOptions).length > 0 ? runtimeOptions : undefined;
+    return {
+      options: Object.keys(runtimeOptions).length ? runtimeOptions : undefined,
+      ...(strictContext ? { truncate: false, shift: false } : {}),
+    };
+  }
+
+  private assertStrictResponse(
+    response: OllamaChatResponse,
+    model: string,
+  ): void {
+    if (
+      typeof response.error !== 'string' &&
+      response.done_reason !== 'error'
+    ) {
+      return;
+    }
+    if (
+      response.status === 413 ||
+      /context|too long/i.test(response.error ?? '')
+    ) {
+      throw new ContextLengthError('ollama', model);
+    }
+    throw new AIError(
+      'Ollama stopped the request',
+      'API_ERROR',
+      'ollama',
+      model,
+    );
   }
 
   private mapThink(
@@ -851,6 +933,7 @@ export class OllamaProvider implements AIInterface {
         'ollama',
         options.model || this.options.defaultModel,
       );
+      const generationOptions = this.buildGenerationOptions(options);
       controls = prepareRequestControls(this.options, options);
       const model = await this.resolveModel(
         this.isVisionRequest(messages) ? 'vision' : 'chat',
@@ -867,11 +950,14 @@ export class OllamaProvider implements AIInterface {
           tools: this.mapTools(options.tools, options.toolChoice),
           think: this.mapThink(options),
           keep_alive: this.options.keepAlive,
-          options: this.buildRuntimeOptions(options),
+          ...generationOptions,
         },
         { signal: controls.signal },
       );
 
+      const strictContext = generationOptions.truncate === false;
+      if (strictContext) this.assertStrictResponse(response, model);
+      const finishReason = mapFinishReason(response.done_reason);
       const usage = mapUsage(response.prompt_eval_count, response.eval_count);
 
       emitUsage(
@@ -884,7 +970,7 @@ export class OllamaProvider implements AIInterface {
         options.usageTags,
         options,
         {
-          finishReason: mapFinishReason(response.done_reason),
+          finishReason,
           uncounted: ollamaUncounted(
             response.prompt_eval_count,
             response.eval_count,
@@ -892,8 +978,11 @@ export class OllamaProvider implements AIInterface {
         },
       );
 
+      const unusableTools =
+        strictContext &&
+        (response.done !== true || response.done_reason !== 'stop');
       const toolCalls =
-        response.message?.tool_calls
+        (unusableTools ? undefined : response.message?.tool_calls)
           ?.filter((call) => call.function?.name)
           .map((call, index) => ({
             id: `${response.model || model}-tool-${index + 1}`,
@@ -909,9 +998,7 @@ export class OllamaProvider implements AIInterface {
         model: response.model || model,
         usage,
         finishReason:
-          toolCalls && toolCalls.length > 0
-            ? 'tool_calls'
-            : mapFinishReason(response.done_reason),
+          toolCalls && toolCalls.length > 0 ? 'tool_calls' : finishReason,
         ...(response.message?.thinking
           ? { reasoning: response.message.thinking }
           : {}),
@@ -959,6 +1046,8 @@ export class OllamaProvider implements AIInterface {
         reasoning: options.reasoning,
         usageTags: options.usageTags,
         continueOnLength: options.continueOnLength,
+        contextLength: options.contextLength,
+        strictContext: options.strictContext,
         ...forwardUsageParts(options),
       });
     }
@@ -971,6 +1060,7 @@ export class OllamaProvider implements AIInterface {
         'ollama',
         options.model || this.options.defaultModel,
       );
+      const generationOptions = this.buildGenerationOptions(options);
       controls = prepareRequestControls(this.options, options);
       const model = await this.resolveModel('chat', options.model);
       const response = await this.requestJson<OllamaGenerateResponse>(
@@ -980,7 +1070,7 @@ export class OllamaProvider implements AIInterface {
           prompt,
           stream: false,
           keep_alive: this.options.keepAlive,
-          options: this.buildRuntimeOptions(options),
+          ...generationOptions,
         },
         { signal: controls.signal },
       );
@@ -1060,6 +1150,8 @@ export class OllamaProvider implements AIInterface {
       reasoning: options.reasoning,
       usageTags: options.usageTags,
       continueOnLength: options.continueOnLength,
+      contextLength: options.contextLength,
+      strictContext: options.strictContext,
       ...forwardUsageParts(options),
     });
 
@@ -1293,6 +1385,7 @@ export class OllamaProvider implements AIInterface {
         'ollama',
         options.model || this.options.defaultModel,
       );
+      const generationOptions = this.buildGenerationOptions(options);
       controls = prepareRequestControls(this.options, options);
       const model = await this.resolveModel(
         this.isVisionRequest(messages) ? 'vision' : 'chat',
@@ -1309,7 +1402,7 @@ export class OllamaProvider implements AIInterface {
           tools: this.mapTools(options.tools, options.toolChoice),
           think: this.mapThink(options),
           keep_alive: this.options.keepAlive,
-          options: this.buildRuntimeOptions(options),
+          ...generationOptions,
         },
         controls.signal,
       );
@@ -1317,11 +1410,16 @@ export class OllamaProvider implements AIInterface {
       let finalUsage: TokenUsage | undefined;
       let finalUncounted = false;
       let finalModel = model;
-      let streamFinish: AIResponse['finishReason'] = 'stop';
+      let streamFinish: AIResponse['finishReason'];
+      const strictContext = generationOptions.truncate === false;
 
       for await (const chunk of this.parseNdjson<OllamaChatResponse>(
         response,
       )) {
+        // Ollama can send an error frame after starting the HTTP response.
+        if (strictContext) {
+          this.assertStrictResponse(chunk, model);
+        }
         if (chunk.model) {
           finalModel = chunk.model;
         }
@@ -1340,7 +1438,7 @@ export class OllamaProvider implements AIInterface {
           yield chunk.message.content;
         }
 
-        if (chunk.done) {
+        if (chunk.done === true) {
           finalUsage = mapUsage(chunk.prompt_eval_count, chunk.eval_count);
           finalUncounted = ollamaUncounted(
             chunk.prompt_eval_count,
@@ -1348,6 +1446,15 @@ export class OllamaProvider implements AIInterface {
           );
           streamFinish = mapFinishReason(chunk.done_reason);
         }
+      }
+
+      if (strictContext && streamFinish === undefined) {
+        throw new AIError(
+          'Ollama stream closed before its final response',
+          'INVALID_RESPONSE',
+          'ollama',
+          model,
+        );
       }
 
       // Reported before the caller's finish callback, so a throwing callback

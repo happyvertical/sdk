@@ -10,6 +10,19 @@ pnpm add @happyvertical/ai
 
 Requires `@happyvertical/utils` as a peer dependency.
 
+### Ollama context controls
+
+Set `contextLength` to a positive safe integer to send Ollama's native
+`options.num_ctx`. `strictContext: true` requests `truncate: false` and
+`shift: false` on compatible servers. Confirm server support before relying
+on strict behavior. Chat, streaming, text completion, and message calls may
+override either client setting. An explicit `strictContext: false` uses the
+server's defaults for truncation and shifting. Omit the settings to let the
+server choose context and truncation behavior. Strict chat returns tool calls
+only after a completed reply with a native `stop` reason. A strict stream
+that closes early fails with `INVALID_RESPONSE`. Set `rejectRedirects: true`
+on the Ollama client to reject redirects from the configured provider API.
+
 ### Entry points and provider SDKs
 
 Importing the package loads no provider SDK. `openai`, `@anthropic-ai/sdk`,
@@ -194,6 +207,17 @@ const ollama = await getAI({
   baseUrl: process.env.OLLAMA_BASE_URL || process.env.OLLAMA_HOST || 'http://localhost:11434',
   apiKey: process.env.OLLAMA_API_KEY, // Optional, only needed for remote/cloud hosts
   defaultModel: process.env.OLLAMA_MODEL, // Optional; otherwise the first compatible local model is selected
+});
+
+// Optional native Ollama context controls for a compatible server.
+const boundedOllama = await getAI({
+  type: 'ollama',
+  contextLength: 16384,
+  strictContext: true,
+});
+await boundedOllama.chat([{ role: 'user', content: 'Summarize this note.' }], {
+  contextLength: 8192, // Per-call override of the total context window.
+  maxTokens: 512,     // Separate output limit.
 });
 
 // Bare host:port values are also accepted and normalized to http://
