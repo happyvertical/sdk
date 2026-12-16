@@ -1,5 +1,7 @@
 # @happyvertical/graphql
 
+## 0.124.3
+
 ## 0.124.2
 
 ## 0.124.1

@@ -1,5 +1,13 @@
 # @happyvertical/utils
 
+## 0.124.3
+
+### Patch Changes
+
+- ### Features
+
+  - support bounded Ollama requests and native response schemas (#1645) (ai)
+
 ## 0.124.2
 
 ### Patch Changes
