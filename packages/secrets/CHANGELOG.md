@@ -1,5 +1,13 @@
 # @happyvertical/secrets
 
+## 0.124.4
+
+### Patch Changes
+
+- Updated dependencies
+  - @happyvertical/utils@0.124.4
+  - @happyvertical/sql@0.124.4
+
 ## 0.124.3
 
 ### Patch Changes
