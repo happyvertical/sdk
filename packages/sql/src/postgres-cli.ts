@@ -8,7 +8,6 @@
  * orchestration here. See `@happyvertical/sql/backup` for the higher-level
  * snapshot helpers that compose these primitives with file storage.
  */
-import { spawn } from 'node:child_process';
 import { chmod, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
@@ -408,6 +407,8 @@ export async function runCommand(
     delete parentEnv[key];
   }
 
+  // Lazy: node:child_process drags in net/dgram; keep it off the import path.
+  const { spawn } = await import('node:child_process');
   await new Promise<void>((resolvePromise, reject) => {
     const child = spawn(command, args, {
       cwd: options.cwd ?? process.cwd(),

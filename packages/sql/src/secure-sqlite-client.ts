@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import type { BigIntStats } from 'node:fs';
 import { realpath as realpathCallback } from 'node:fs';
 import { lstat, open, unlink } from 'node:fs/promises';
@@ -131,7 +130,9 @@ export function parseDarwinAclListing(listing: string): boolean {
   return grantsAuthority;
 }
 
-function inspectDarwinAcl(filePath: string): Promise<boolean> {
+async function inspectDarwinAcl(filePath: string): Promise<boolean> {
+  // Lazy: node:child_process drags in net/dgram; only macOS ACL checks need it.
+  const { execFile } = await import('node:child_process');
   return new Promise((resolveInspection, reject) => {
     execFile(
       '/bin/ls',
