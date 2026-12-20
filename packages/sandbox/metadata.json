@@ -1,0 +1,26 @@
+{
+  "name": "@happyvertical/sandbox",
+  "path": "packages/sandbox",
+  "position": {
+    "index": 24,
+    "count": 35
+  },
+  "description": "Job-long sandbox contracts and an injectable Nomad Docker allocation backend.",
+  "provides": [
+    "Job-long sandbox contracts and an injectable Nomad Docker allocation backend."
+  ],
+  "implements": [],
+  "requires": {
+    "workspace": [],
+    "externalHappyVertical": [],
+    "external": []
+  },
+  "dependents": [],
+  "stability": {
+    "level": "experimental",
+    "reason": "Marked as preview or experimental in package guidance."
+  },
+  "keywords": [
+    "sandbox"
+  ]
+}

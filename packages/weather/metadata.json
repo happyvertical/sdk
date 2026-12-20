@@ -2,8 +2,8 @@
   "name": "@happyvertical/weather",
   "path": "packages/weather",
   "position": {
-    "index": 34,
-    "count": 34
+    "index": 35,
+    "count": 35
   },
   "description": "Weather data provider abstraction for HAppyVertical SDK",
   "provides": [

@@ -98,6 +98,7 @@ export default {
         'payments',
         'projects',
         'repos',
+        'sandbox',
         'sdk-mcp',
         'secrets',
         'signatures',

@@ -7,7 +7,7 @@ Bounded browser-safe XLSX and CSV adapters with structural workbook profiling
 ## Package Map
 - Package: `@happyvertical/spreadsheets`
 - Hierarchy path: `@happyvertical/sdk > packages > spreadsheets`
-- Workspace position: `29 of 34` local packages
+- Workspace position: `30 of 35` local packages
 - Internal dependencies: `@happyvertical/files`
 - Internal dependents: none
 - Knowledge graph files: `AGENT.md`, `metadata.json`, `ecosystem-manifest.json`

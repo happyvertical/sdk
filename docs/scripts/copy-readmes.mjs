@@ -34,6 +34,7 @@ const packages = [
   'logger',
   'projects',
   'repos',
+  'sandbox',
   'sdk-mcp',
   'secrets',
   'social',

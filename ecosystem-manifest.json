@@ -3,7 +3,7 @@
   "workspace": {
     "name": "@happyvertical/sdk",
     "path": ".",
-    "packageCount": 34,
+    "packageCount": 35,
     "localPackageOrder": [
       "accounting",
       "ai",
@@ -28,6 +28,7 @@
       "payments",
       "projects",
       "repos",
+      "sandbox",
       "sdk-mcp",
       "secrets",
       "signatures",
@@ -57,7 +58,7 @@
       },
       "position": {
         "index": 1,
-        "count": 34
+        "count": 35
       },
       "description": "Multi-provider accounting integration for AR/AP sync and audit with QuickBooks, Stripe, and more",
       "commands": {
@@ -102,7 +103,7 @@
       },
       "position": {
         "index": 2,
-        "count": 34
+        "count": 35
       },
       "description": "Standardized AI interface supporting chat, embeddings, media, and TypeSafe/Jev and Laya typed decisions",
       "commands": {
@@ -154,7 +155,7 @@
       },
       "position": {
         "index": 3,
-        "count": 34
+        "count": 35
       },
       "description": "Unified analytics interface for Google Analytics 4, Plausible, and more",
       "commands": {
@@ -199,7 +200,7 @@
       },
       "position": {
         "index": 4,
-        "count": 34
+        "count": 35
       },
       "description": "Unified authentication for Keycloak, Cognito, Nostr, and local ChatGPT sessions with OAuth2/OIDC and public key identity",
       "commands": {
@@ -247,7 +248,7 @@
       },
       "position": {
         "index": 5,
-        "count": 34
+        "count": 35
       },
       "description": "Standardized caching interface supporting Memory, File, and Redis backends",
       "commands": {
@@ -297,7 +298,7 @@
       },
       "position": {
         "index": 6,
-        "count": 34
+        "count": 35
       },
       "description": "ComfyUI API client for workflow orchestration and video generation",
       "commands": {
@@ -341,7 +342,7 @@
       },
       "position": {
         "index": 7,
-        "count": 34
+        "count": 35
       },
       "description": "Unified directory services with adapter-based architecture (Kanidm, Stalwart, PostgreSQL, AWS)",
       "commands": {
@@ -390,7 +391,7 @@
       },
       "position": {
         "index": 8,
-        "count": 34
+        "count": 35
       },
       "description": "Multi-part document processing with support for PDF, HTML, and Markdown",
       "commands": {
@@ -439,7 +440,7 @@
       },
       "position": {
         "index": 9,
-        "count": 34
+        "count": 35
       },
       "description": "Low-level email protocol operations with adapter-based architecture",
       "commands": {
@@ -521,7 +522,7 @@
       },
       "position": {
         "index": 10,
-        "count": 34
+        "count": 35
       },
       "description": "Unified encryption and cryptography operations with adapter-based architecture",
       "commands": {
@@ -570,7 +571,7 @@
       },
       "position": {
         "index": 11,
-        "count": 34
+        "count": 35
       },
       "description": "File system utilities for local and remote file operations",
       "commands": {
@@ -650,7 +651,7 @@
       },
       "position": {
         "index": 12,
-        "count": 34
+        "count": 35
       },
       "description": "Standardized geographical information interface supporting Google Maps and OpenStreetMap",
       "commands": {
@@ -697,7 +698,7 @@
       },
       "position": {
         "index": 13,
-        "count": 34
+        "count": 35
       },
       "description": "Reusable GitHub Actions utilities for issue triage, PR validation, and workflow automation",
       "commands": {
@@ -742,7 +743,7 @@
       },
       "position": {
         "index": 14,
-        "count": 34
+        "count": 35
       },
       "description": "GitHub GraphQL client for SDK packages",
       "commands": {
@@ -786,7 +787,7 @@
       },
       "position": {
         "index": 15,
-        "count": 34
+        "count": 35
       },
       "description": "Bounded RFC 5545 iCalendar parsing facade",
       "commands": {
@@ -830,7 +831,7 @@
       },
       "position": {
         "index": 16,
-        "count": 34
+        "count": 35
       },
       "description": "Image processing utilities with adapter pattern for scaling from static to enterprise",
       "commands": {
@@ -879,7 +880,7 @@
       },
       "position": {
         "index": 17,
-        "count": 34
+        "count": 35
       },
       "description": "Job queue abstraction with multiple backend adapters (SQLite, PostgreSQL, Bull, SQS)",
       "commands": {
@@ -928,7 +929,7 @@
       },
       "position": {
         "index": 18,
-        "count": 34
+        "count": 35
       },
       "description": "High-performance JSON parsing and serialization with Rust SIMD acceleration and automatic fallback",
       "commands": {
@@ -971,7 +972,7 @@
       },
       "position": {
         "index": 19,
-        "count": 34
+        "count": 35
       },
       "description": "Structured logging for HAVE SDK with signal adapter",
       "commands": {
@@ -1023,7 +1024,7 @@
       },
       "position": {
         "index": 20,
-        "count": 34
+        "count": 35
       },
       "description": "Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email)",
       "commands": {
@@ -1108,7 +1109,7 @@
       },
       "position": {
         "index": 21,
-        "count": 34
+        "count": 35
       },
       "description": "Payment backend abstraction with adapters for Base USDC, BTCPay Server, and Stripe",
       "commands": {
@@ -1179,7 +1180,7 @@
       },
       "position": {
         "index": 22,
-        "count": 34
+        "count": 35
       },
       "description": "Standardized project management interface for GitHub Projects, Jira, ZenHub, and Linear",
       "commands": {
@@ -1225,7 +1226,7 @@
       },
       "position": {
         "index": 23,
-        "count": 34
+        "count": 35
       },
       "description": "Standardized repository interface for GitHub, GitLab, Bitbucket, and Azure DevOps",
       "commands": {
@@ -1265,6 +1266,48 @@
       ]
     },
     {
+      "name": "@happyvertical/sandbox",
+      "shortName": "sandbox",
+      "path": "packages/sandbox",
+      "docs": {
+        "agent": "packages/sandbox/AGENT.md",
+        "metadata": "packages/sandbox/metadata.json"
+      },
+      "position": {
+        "index": 24,
+        "count": 35
+      },
+      "description": "Job-long sandbox contracts and an injectable Nomad Docker allocation backend.",
+      "commands": {
+        "build": "pnpm --filter @happyvertical/sandbox build",
+        "test": "pnpm --filter @happyvertical/sandbox test",
+        "typecheck": "pnpm --filter @happyvertical/sandbox typecheck",
+        "clean": "pnpm --filter @happyvertical/sandbox clean"
+      },
+      "correctionLoops": [
+        "If Vite or TypeScript reports missing packages, run `pnpm install` at the repo root and rerun `pnpm --filter @happyvertical/sandbox build`.",
+        "If tests or exports fail after API, type, or bundle changes, run `pnpm --filter @happyvertical/sandbox clean` followed by `pnpm --filter @happyvertical/sandbox build` and `pnpm --filter @happyvertical/sandbox test`.",
+        "If failures span multiple packages or Turborepo ordering looks wrong, run `pnpm build` and `pnpm typecheck` from the repo root before retrying package-scoped commands."
+      ],
+      "provides": [
+        "Job-long sandbox contracts and an injectable Nomad Docker allocation backend."
+      ],
+      "implements": [],
+      "requires": {
+        "workspace": [],
+        "externalHappyVertical": [],
+        "external": []
+      },
+      "dependents": [],
+      "stability": {
+        "level": "experimental",
+        "reason": "Marked as preview or experimental in package guidance."
+      },
+      "keywords": [
+        "sandbox"
+      ]
+    },
+    {
       "name": "@happyvertical/sdk-mcp",
       "shortName": "sdk-mcp",
       "path": "packages/sdk-mcp",
@@ -1273,8 +1316,8 @@
         "metadata": "packages/sdk-mcp/metadata.json"
       },
       "position": {
-        "index": 24,
-        "count": 34
+        "index": 25,
+        "count": 35
       },
       "description": "MCP server for HAVE SDK - Routes queries to package experts using AGENT.md files",
       "commands": {
@@ -1323,8 +1366,8 @@
         "metadata": "packages/secrets/metadata.json"
       },
       "position": {
-        "index": 25,
-        "count": 34
+        "index": 26,
+        "count": 35
       },
       "description": "Envelope encryption for per-tenant secret management with pluggable backends",
       "commands": {
@@ -1367,8 +1410,8 @@
         "metadata": "packages/signatures/metadata.json"
       },
       "position": {
-        "index": 26,
-        "count": 34
+        "index": 27,
+        "count": 35
       },
       "description": "Provider-neutral e-signature workflows with a BoldSign adapter",
       "commands": {
@@ -1411,8 +1454,8 @@
         "metadata": "packages/social/metadata.json"
       },
       "position": {
-        "index": 27,
-        "count": 34
+        "index": 28,
+        "count": 35
       },
       "description": "Social platform adapters for publishing to YouTube, Threads, X, and Bluesky",
       "commands": {
@@ -1455,8 +1498,8 @@
         "metadata": "packages/speech/metadata.json"
       },
       "position": {
-        "index": 28,
-        "count": 34
+        "index": 29,
+        "count": 35
       },
       "description": "Speech provider abstraction for STT and TTS backends",
       "commands": {
@@ -1510,8 +1553,8 @@
         "metadata": "packages/spreadsheets/metadata.json"
       },
       "position": {
-        "index": 29,
-        "count": 34
+        "index": 30,
+        "count": 35
       },
       "description": "Bounded browser-safe XLSX and CSV adapters with structural workbook profiling",
       "commands": {
@@ -1595,8 +1638,8 @@
         "metadata": "packages/sql/metadata.json"
       },
       "position": {
-        "index": 30,
-        "count": 34
+        "index": 31,
+        "count": 35
       },
       "description": "Database interface and portable expressions for SQLite, PostgreSQL, and DuckDB",
       "commands": {
@@ -1650,8 +1693,8 @@
         "metadata": "packages/translator/metadata.json"
       },
       "position": {
-        "index": 31,
-        "count": 34
+        "index": 32,
+        "count": 35
       },
       "description": "Standardized translation interface supporting Google Translate, DeepL, and LibreTranslate",
       "commands": {
@@ -1697,8 +1740,8 @@
         "metadata": "packages/utils/metadata.json"
       },
       "position": {
-        "index": 32,
-        "count": 34
+        "index": 33,
+        "count": 35
       },
       "description": "Foundation utilities for ID generation, date parsing, URL handling, string conversion, error handling, and logging",
       "commands": {
@@ -1767,8 +1810,8 @@
         "metadata": "packages/video/metadata.json"
       },
       "position": {
-        "index": 33,
-        "count": 34
+        "index": 34,
+        "count": 35
       },
       "description": "Video processing utilities with adapter pattern for composition and transcoding",
       "commands": {
@@ -1814,8 +1857,8 @@
         "metadata": "packages/weather/metadata.json"
       },
       "position": {
-        "index": 34,
-        "count": 34
+        "index": 35,
+        "count": 35
       },
       "description": "Weather data provider abstraction for HAppyVertical SDK",
       "commands": {
@@ -2124,6 +2167,11 @@
       "type": "provides",
       "from": "@happyvertical/repos",
       "to": "Standardized repository interface for GitHub, GitLab, Bitbucket, and Azure DevOps"
+    },
+    {
+      "type": "provides",
+      "from": "@happyvertical/sandbox",
+      "to": "Job-long sandbox contracts and an injectable Nomad Docker allocation backend."
     },
     {
       "type": "requires",

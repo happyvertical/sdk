@@ -2,8 +2,8 @@
   "name": "@happyvertical/signatures",
   "path": "packages/signatures",
   "position": {
-    "index": 26,
-    "count": 34
+    "index": 27,
+    "count": 35
   },
   "description": "Provider-neutral e-signature workflows with a BoldSign adapter",
   "provides": [
