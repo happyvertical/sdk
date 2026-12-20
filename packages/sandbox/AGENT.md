@@ -28,7 +28,7 @@ pnpm --filter @happyvertical/sandbox clean
 ## Ecosystem Relationships
 - Provides: Job-long sandbox contracts and an injectable Nomad Docker allocation backend.
 - Implements: none
-- Requires: none
+- Requires: ws
 - Stability: experimental (Marked as preview or experimental in package guidance.)
 <!-- END AGENT:GENERATED -->
 
@@ -38,7 +38,8 @@ pnpm --filter @happyvertical/sandbox clean
 - Scoped allocation lifecycle with durable dispatch intent and reconciliation.
 - Direct argv execution and long-lived non-TTY bidirectional process streams.
 - Trusted host authorization, deployment profiles, and secure workspace helper contract.
+- Concrete Node HTTP and WebSocket transport with host-owned ACL credential resolution and bounded authenticated origin access.
 
 ## Notes
 
-Experimental: the host must supply real Nomad transport, durable custody journal, authorization, and approved helper-enabled worker image. See README.md for limits and deployment requirements.
+Experimental: the host must compose a Nomad transport (concrete or custom), durable custody journal, authorization, and approved helper-enabled worker image. See README.md for limits and deployment requirements.

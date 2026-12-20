@@ -16,3 +16,17 @@ New package implementation. Node SDK runtime, no database/dialect dependency. `p
 | Startup reconciliation | Allocation fails to become runnable | Durable record and cleanup | Startup timeout and cleanup confirmation | Nomad list/status | Integration |
 
 Architecture authority: SDK owns typed adapter interfaces and protocol; trusted host owns opaque grant and durable custody store plus deployment configuration; Nomad owns dispatch and allocation mutations; image helper owns secure confined filesystem operations. No existing writer replaced. Installed export is checked by package build/pack smoke; production host registration and actual Nomad image/network/ACL verification remain activation prerequisites. A host-supplied journal is required for restart safety; fixture serializes saves across independently created adapters.
+
+## Concrete transport coverage
+
+`pnpm --filter @happyvertical/sandbox test` also runs `src/nomad-transport.test.ts`. Actual isolated loopback HTTP/WebSocket servers model the Nomad protocol and use a synthetic ACL token. The TLS fixture requires a local OpenSSL CLI to generate an ephemeral self-signed loopback CA and key, then removes the temporary directory before exercising the sockets. Node runtime with real HTTP/WS sockets; no SQL executor or persistent mutation in this transport. Host owns token custody and endpoint configuration; SDK owns origin, framing and limits; the allocation backend retains durable operation authority.
+
+| Invariant | Trigger / actor | Allow | Deny/failure | Executor / contract edge | Test level |
+| --- | --- | --- | --- | --- | --- |
+| ACL custody | Authenticated host transport request/upgrade | Current token in HTTP and WS header, rotating host callback | Invalid/throwing credential, no token in path/body/errors | Actual loopback HTTP/WS; host resolver | Integration |
+| Origin and routing | Relative backend paths | Approved dispatch/read/stop and exec path/query | Raw URL, traversal, unknown API, duplicate/wildcard namespace, token query, unsafe body, untrusted TLS and HTTP/upgrade redirects | Actual origin, synthetic loopback TLS CA, second loopback destination and strict canonical allowlist | Integration |
+| Response bounds | HTTP read | JSON within limit, bounded status-only errors | Oversize, malformed body, deadline and caller abort | Actual chunked HTTP response | Integration |
+| Duplex protocol | Backend alloc-exec | Multiple input/output turns, independent stderr/EOF/exit, HTTP stop/readback | Abrupt disconnect, binary frame, malformed/overflow fragments | Actual socket connected to backend, Nomad frame protocol | Integration |
+| Buffer/lifecycle | Transport send/receive and handshake | Ordered sequential sends, bounded callback, explicit close | Concurrent sends, backed-up outbound socket timeout, queue overflow, stalled token/handshake, caller abort | Actual WS upgrade, receiver and queue | Integration |
+
+Public types/exports and external pinned dependency are verified via pack and consumer import. Actual Nomad deployment and its private CA are activation prerequisites.
