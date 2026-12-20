@@ -330,7 +330,7 @@ describe('Nomad sandbox backend', () => {
     expect(second.nomad.dispatches).toBe(1);
   });
 
-  it('rejects malformed refs, unknown profiles, foreign handles, revoked grants and allocation replacement before action', async () => {
+  it('denies unowned operations and deregisters only a verified job despite anomalous allocation readback', async () => {
     const { backend, nomad, revoke } = setup();
     await expect(
       backend.start({ ...request, workspaceRef: '{inline bytes}' }),
@@ -352,17 +352,50 @@ describe('Nomad sandbox backend', () => {
     await expect(
       backend.exec(handle, { executable: 'echo' }),
     ).rejects.toMatchObject({ code: 'denied' });
-    await expect(backend.stop(handle)).rejects.toMatchObject({
+    await expect(backend.status(handle)).rejects.toMatchObject({
       code: 'denied',
     });
-    nomad.alterAlloc = {};
     revoke();
     await expect(
       backend.exec(handle, { executable: 'echo' }),
     ).rejects.toMatchObject({ code: 'denied' });
     expect(nomad.processCommand).toBeUndefined();
+    const job = nomad.job;
+    if (!job) throw new Error('missing fixture job');
+    const meta = job.Meta;
+    job.Meta = { scope_id: 'foreign' };
+    await expect(backend.stop(handle)).rejects.toMatchObject({
+      code: 'denied',
+    });
     expect(nomad.stops).toBe(0);
+    job.Meta = meta;
+    await expect(backend.stop(handle)).rejects.toMatchObject({
+      code: 'cleanup',
+    });
+    expect(nomad.stops).toBe(1);
+    nomad.alterAlloc = {};
     await backend.stop(handle);
+  });
+
+  it('reuses a dispatched sandbox after its durable profile keys are reordered', async () => {
+    const { backend, nomad, journal, recreate } = setup();
+    const handle = await backend.start(request);
+    const record = journal.records.get(handle.id);
+    if (!record) throw new Error('missing fixture record');
+    record.profile = {
+      helperExecutable: record.profile.helperExecutable,
+      workspaceRoot: record.profile.workspaceRoot,
+      task: record.profile.task,
+      taskGroup: record.profile.taskGroup,
+      parentJobId: record.profile.parentJobId,
+      namespace: record.profile.namespace,
+    };
+    await expect(recreate().start(request)).resolves.toEqual(handle);
+    record.profile.task = 'other-task';
+    await expect(recreate().start(request)).rejects.toMatchObject({
+      code: 'denied',
+    });
+    expect(nomad.dispatches).toBe(1);
   });
 
   it('executes direct argv, reads/writes binary files with approved helper and denies escapes', async () => {
@@ -468,6 +501,42 @@ describe('Nomad sandbox backend', () => {
         await new Promise<void>((resolve) => setImmediate(resolve));
         expect(closed).toBe(true);
       }
+    }
+  });
+
+  it.each([
+    'openProcess',
+    'exec',
+    'readFile',
+    'writeFile',
+  ] as const)('shares the host process limit across handshake and %s', async (operation) => {
+    vi.useFakeTimers();
+    try {
+      const { backend, nomad } = setup({ processTimeoutMs: 100 });
+      const handle = await backend.start(request);
+      nomad.handshakeDelay = () =>
+        new Promise<void>((resolve) => setTimeout(resolve, 60));
+      const command = { executable: 'fixture', timeoutMs: 1000 };
+      const result =
+        operation === 'openProcess'
+          ? backend.openProcess(handle, command).then((proc) => proc.wait())
+          : operation === 'exec'
+            ? backend.exec(handle, command)
+            : operation === 'readFile'
+              ? backend.readFile(handle, 'fixture')
+              : backend.writeFile(handle, 'fixture', new Uint8Array(1));
+      const outcome = vi.fn();
+      const completed = result.then(outcome, outcome);
+      await vi.advanceTimersByTimeAsync(99);
+      expect(outcome).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2);
+      expect(outcome).toHaveBeenCalledWith(
+        expect.objectContaining({ code: 'timeout' }),
+      );
+      await completed;
+      expect(await backend.status(handle)).toBe('stopped');
+    } finally {
+      vi.useRealTimers();
     }
   });
 
@@ -662,11 +731,46 @@ describe('Nomad sandbox backend', () => {
     const second = setup();
     const h = await second.backend.start(request);
     second.nomad.lostAllocation = true;
+    await expect(second.backend.status(h)).rejects.toMatchObject({
+      code: 'unavailable',
+    });
     await expect(second.backend.stop(h)).rejects.toMatchObject({
       code: 'timeout',
     });
     await expect(second.backend.status(h)).rejects.toMatchObject({
       code: 'cleanup',
     });
+  });
+
+  it.each([
+    'missing',
+    'replacement',
+    'unknown',
+  ] as const)('keeps stopping custody when recorded allocation proof is %s', async (mode) => {
+    const { backend, nomad, journal } = setup({ lifecycleTimeoutMs: 40 });
+    const handle = await backend.start(request);
+    if (mode === 'missing') {
+      nomad.noAllocation = true;
+    } else {
+      nomad.alterAlloc =
+        mode === 'replacement'
+          ? { ID: '12345678-1234-1234-1234-123456789def' }
+          : { ClientStatus: 'unknown' };
+    }
+    await expect(backend.stop(handle)).rejects.toMatchObject({
+      code: 'timeout',
+    });
+    expect(nomad.stops).toBe(1);
+    expect(journal.records.get(handle.id)).toMatchObject({
+      allocationId,
+      state: 'stopping',
+    });
+    await expect(backend.status(handle)).rejects.toMatchObject({
+      code: 'cleanup',
+    });
+    nomad.noAllocation = false;
+    nomad.alterAlloc = undefined;
+    await backend.stop(handle);
+    expect(await backend.status(handle)).toBe('stopped');
   });
 });

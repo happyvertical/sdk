@@ -99,6 +99,17 @@ function verifyProfile(profile: NomadSandboxProfile) {
       invalid();
   }
 }
+
+function sameProfile(a: NomadSandboxProfile, b: NomadSandboxProfile) {
+  return (
+    a.namespace === b.namespace &&
+    a.parentJobId === b.parentJobId &&
+    a.taskGroup === b.taskGroup &&
+    a.task === b.task &&
+    a.workspaceRoot === b.workspaceRoot &&
+    a.helperExecutable === b.helperExecutable
+  );
+}
 function relativePath(root: string, path: string) {
   if (
     typeof path !== 'string' ||
@@ -202,7 +213,7 @@ export function createNomadSandboxBackend(
 ): SandboxBackend {
   const lifecycleMs = integer(options.lifecycleTimeoutMs, 60_000, hardTimeout);
   const pollMs = integer(options.pollIntervalMs, 250, lifecycleMs);
-  const defaultTimeout = integer(
+  const processLimitMs = integer(
     options.processTimeoutMs,
     300_000,
     hardTimeout,
@@ -373,8 +384,8 @@ export function createNomadSandboxBackend(
     const id = record.dispatchedJobId;
     if (!id || !jobIdMatches(id, record)) throw new SandboxError('uncertain');
     await checkedJob(record, deadline);
-    // Confirm allocation ownership (including replacements) before deregistration.
-    await allocations(record, deadline);
+    // The verified job is the deregistration target. Allocation evidence is
+    // required to confirm shutdown, even after Nomad accepts the DELETE.
     record.state = 'stopping';
     await save(record);
     await request(
@@ -384,9 +395,22 @@ export function createNomadSandboxBackend(
     );
     for (;;) {
       const job = await checkedJob(record, deadline);
-      const list = await allocations(record, deadline);
+      let list: Awaited<ReturnType<typeof allocations>>;
+      try {
+        list = await allocations(record, deadline);
+      } catch (error) {
+        if (
+          error instanceof SandboxError &&
+          (error.code === 'denied' || error.code === 'protocol')
+        ) {
+          throw new SandboxError('cleanup');
+        }
+        throw error;
+      }
       if (
         job.Stop === true &&
+        (!record.allocationId ||
+          list.some((alloc) => alloc.ID === record.allocationId)) &&
         list.every(
           (alloc) =>
             typeof alloc.ClientStatus === 'string' &&
@@ -463,7 +487,7 @@ export function createNomadSandboxBackend(
       await authorize({ ...record, request: safeRequest }, 'start');
       if (
         fingerprint(record.request) !== fingerprint(safeRequest) ||
-        digest(record.profile) !== digest(profile)
+        !sameProfile(record.profile, profile)
       )
         denied();
       const deadline = Date.now() + timeout;
@@ -547,7 +571,10 @@ export function createNomadSandboxBackend(
     command: SandboxProcessCommand,
     build: (profile: NomadSandboxProfile) => string[],
   ) {
-    const timeoutMs = integer(command.timeoutMs, defaultTimeout, hardTimeout);
+    const timeoutMs = Math.min(
+      integer(command.timeoutMs, processLimitMs, hardTimeout),
+      processLimitMs,
+    );
     const maxOutputBytes = Math.min(
       integer(command.maxOutputBytes, outputLimit, 128 * 1024 * 1024),
       outputLimit,
@@ -574,25 +601,26 @@ export function createNomadSandboxBackend(
       );
       record.processPending = true;
       await save(record);
+      const started = performance.now();
+      const handshakeMs = Math.min(timeoutMs, lifecycleMs);
+      const processDeadline = started + timeoutMs;
       let socket: Awaited<
         ReturnType<NomadSandboxOptions['transport']['openExec']>
       >;
       const handshake = new AbortController();
       let handshakeDeadline: ReturnType<typeof setTimeout> | undefined;
       const timeout = new Promise<never>((_resolve, reject) => {
-        handshakeDeadline = setTimeout(
-          () => {
-            handshake.abort();
-            reject(new SandboxError('timeout'));
-          },
-          Math.min(timeoutMs, lifecycleMs),
-        );
+        handshakeDeadline = setTimeout(() => {
+          handshake.abort();
+          reject(new SandboxError('timeout'));
+        }, handshakeMs);
       });
       const pendingSocket = Promise.resolve().then(() =>
         options.transport.openExec(path, handshake.signal),
       );
       try {
         socket = await Promise.race([pendingSocket, timeout]);
+        if (performance.now() >= started + handshakeMs) handshake.abort();
         if (handshake.signal.aborted) throw new SandboxError('timeout');
       } catch {
         clearTimeout(handshakeDeadline);
@@ -613,7 +641,7 @@ export function createNomadSandboxBackend(
         clearTimeout(handshakeDeadline);
       }
       const inner = createProcess(socket, {
-        timeoutMs,
+        timeoutMs: Math.max(0, processDeadline - performance.now()),
         maxOutputBytes,
         maxBufferedBytes: Math.min(bufferLimit, maxOutputBytes),
         heartbeatIntervalMs: heartbeatMs,
@@ -756,12 +784,14 @@ export function createNomadSandboxBackend(
         if (record.state === 'stopped') return 'stopped';
         if (record.state === 'dispatching') return 'starting';
         if (record.state === 'stopping') throw new SandboxError('cleanup');
-        return isRunning(
-          await checkedAllocation(record, Date.now() + lifecycleMs),
-          record,
+        if (
+          !isRunning(
+            await checkedAllocation(record, Date.now() + lifecycleMs),
+            record,
+          )
         )
-          ? 'running'
-          : 'stopped';
+          throw new SandboxError('unavailable');
+        return 'running';
       });
     },
   };
