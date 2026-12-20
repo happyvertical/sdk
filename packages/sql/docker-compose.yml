@@ -1,7 +1,7 @@
 version: "3.1"
 services:
   postgres:
-    image: postgres:latest@sha256:52e6ffd11fddd081ae63880b635b2a61c14008c17fc98cdc7ce5472265516dd0
+    image: postgres:latest@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
     environment:
       POSTGRES_USER: sqloo
       POSTGRES_PASSWORD: sqloo
