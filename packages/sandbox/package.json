@@ -54,6 +54,10 @@
     "typescript": "5.9.3",
     "vite": "8.1.4",
     "vite-plugin-dts": "4.5.4",
-    "vitest": "4.1.10"
+    "vitest": "4.1.10",
+    "@types/ws": "8.18.1"
+  },
+  "dependencies": {
+    "ws": "8.21.0"
   }
 }
