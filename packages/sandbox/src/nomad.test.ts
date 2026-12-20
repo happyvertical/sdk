@@ -1,5 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   createNomadSandboxBackend,
   type NomadExecSocket,
@@ -8,6 +8,7 @@ import {
   type NomadSandboxRecord,
   type NomadTransport,
 } from './index.js';
+import { createProcess } from './process.js';
 
 const namespace = 'sandbox-test';
 const parent = 'approved-image';
@@ -478,13 +479,30 @@ describe('Nomad sandbox backend', () => {
     await expect(
       recreate().openProcess(handle, { executable: 'another' }),
     ).rejects.toMatchObject({ code: 'unavailable' });
-    nomad.socket.emit({ exited: true, result: { exit_code: 0 } });
-    await first.wait();
+    nomad.socket.emit({ exited: true, result: {} });
+    await expect(first.wait()).resolves.toMatchObject({ exitCode: 0 });
     expect(journal.records.get(handle.id)?.processPending).toBe(false);
+    expect(nomad.stops).toBe(0);
     const second = await recreate().openProcess(handle, {
       executable: 'another',
     });
     await second.cancel();
+    expect(await backend.status(handle)).toBe('stopped');
+  });
+
+  it.each([
+    '{"exited":true}',
+    '{"exited":true,"result":null}',
+    '{"exited":true,"result":[]}',
+    '{"exited":true,"result":{"exit_code":null}}',
+    '{"exited":true,"result":{"exit_code":"0"}}',
+    '{"exited":true,"result":{"exit_code":256}}',
+  ])('rejects malformed terminal frame %s', async (frame) => {
+    const { backend, nomad } = setup();
+    const handle = await backend.start(request);
+    const proc = await backend.openProcess(handle, { executable: 'fixture' });
+    nomad.socket.raw(frame);
+    await expect(proc.wait()).rejects.toMatchObject({ code: 'protocol' });
     expect(await backend.status(handle)).toBe('stopped');
   });
 
@@ -558,6 +576,47 @@ describe('Nomad sandbox backend', () => {
     await proc.cancel();
     await expect(proc.wait()).rejects.toMatchObject({ code: 'cancelled' });
     expect(await backend.status(h)).toBe('stopped');
+  });
+
+  it('releases completed send subscriptions and interrupts a pending send on cancel', async () => {
+    const socket = new Frames();
+    const cleanup = vi.fn(async () => {});
+    const proc = createProcess(socket, {
+      timeoutMs: 60_000,
+      maxOutputBytes: 1024,
+      maxBufferedBytes: 1024,
+      heartbeatIntervalMs: 10_000,
+      cleanup,
+    });
+    const exit = proc.wait();
+    const subscribe = vi.spyOn(exit, 'then');
+    try {
+      const data = new Uint8Array(1);
+      for (let index = 0; index < 100; index++) {
+        await proc.writeInput(data);
+      }
+      expect(subscribe).not.toHaveBeenCalled();
+      const sendStarted = Promise.withResolvers<void>();
+      const pendingSend = Promise.withResolvers<void>();
+      socket.onSend = () => {
+        sendStarted.resolve();
+        return pendingSend.promise;
+      };
+      const write = proc.writeInput(data);
+      await sendStarted.promise;
+      expect(socket.sent).toHaveLength(101);
+      const rejected = expect(write).rejects.toMatchObject({
+        code: 'disconnected',
+      });
+      await proc.cancel();
+      await rejected;
+      pendingSend.resolve();
+      await expect(exit).rejects.toMatchObject({ code: 'cancelled' });
+      expect(cleanup).toHaveBeenCalledTimes(1);
+    } finally {
+      subscribe.mockRestore();
+      await proc.cancel();
+    }
   });
 
   it('tears down after deadline and reports unconfirmed cleanup without reusing an allocation', async () => {

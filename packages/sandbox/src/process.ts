@@ -101,6 +101,7 @@ export function createProcess(
   let writing = false;
   let inputClosed = false;
   let heartbeatSend: Promise<void> | undefined;
+  let rejectPendingSend: ((error: SandboxError) => void) | undefined;
   let totalBytes = 0;
   let cleanup: Promise<void> | undefined;
   let resolveExit!: (exit: SandboxExit) => void;
@@ -115,6 +116,7 @@ export function createProcess(
   function closeSocket() {
     clearTimeout(deadline);
     clearInterval(heartbeat);
+    rejectPendingSend?.(new SandboxError('disconnected'));
     try {
       socket.close();
     } catch {
@@ -147,17 +149,18 @@ export function createProcess(
 
   async function send(frame: string) {
     if (settled) throw new SandboxError('disconnected');
-    // The socket contract is abortable on close, but also race against terminal process state.
+    // Writes and heartbeats share one send slot. Release its terminal callback
+    // after each send so completed sends leave no reactions on the exit promise.
     try {
-      await Promise.race([
-        socket.send(frame),
-        exit.then(() => {
-          throw new SandboxError('disconnected');
-        }),
-      ]);
+      await new Promise<void>((resolve, reject) => {
+        rejectPendingSend = reject;
+        socket.send(frame).then(resolve, reject);
+      });
     } catch {
       await fail(new SandboxError('disconnected'));
       throw new SandboxError('disconnected');
+    } finally {
+      rejectPendingSend = undefined;
     }
   }
 
@@ -209,7 +212,8 @@ export function createProcess(
         if (frame.stderr !== undefined && frame.stderr !== null)
           streamFrame(stderr, frame.stderr);
         if (frame.exited === true) {
-          const code = object(frame.result).exit_code;
+          // Nomad omits zero exit codes when encoding its result object.
+          const { exit_code: code = 0 } = object(frame.result);
           if (
             typeof code !== 'number' ||
             !Number.isSafeInteger(code) ||
