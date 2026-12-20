@@ -30,3 +30,15 @@ Architecture authority: SDK owns typed adapter interfaces and protocol; trusted 
 | Buffer/lifecycle | Transport send/receive and handshake | Ordered sequential sends, bounded callback, explicit close | Concurrent sends, backed-up outbound socket timeout, queue overflow, stalled token/handshake, caller abort | Actual WS upgrade, receiver and queue | Integration |
 
 Public types/exports and external pinned dependency are verified via pack and consumer import. Actual Nomad deployment and its private CA are activation prerequisites.
+
+## Filesystem journal coverage
+
+The SDK extends its journal contract with the existing Work filesystem layout. The host still owns directory, record, lock, and reconciliation custody. The Work fixture's journal writer is replaced at host composition by the SDK factory while retaining the same hashed record and lock names. Existing records remain readable without migration. Until cutover, the old and new writers use the same exclusive lock protocol. Package tests require Node on a POSIX host with a local filesystem. No SQL, remote services, or deployment are involved.
+
+| Invariant | Trigger / actor | Allow | Deny/failure | Executor / contract edge | Test level |
+| --- | --- | --- | --- | --- | --- |
+| Durable intent | Host save followed by callback failure | Later instance reads the saved intent and updates it | Invalid or oversized records never become custody state | File and directory sync, atomic rename, legacy JSON layout | Filesystem integration |
+| Exclusive ownership | Concurrent same-ID actions | Same instance queues; different IDs can proceed | A second instance or retained lock refuses entry; an escaped save cannot write after callback | Independent instances sharing an atomic directory lock | Filesystem integration |
+| Private custody | Host opens pre-provisioned directory and records | Canonical private directory and owner-only files | Relative or symlinked paths, public/nonregular/linked files, corrupt records fail closed | POSIX ownership, no-follow file open, bounded decoding | Filesystem integration |
+
+Validation: `pnpm --filter @happyvertical/sandbox test src/nomad-journal.test.ts`; package typecheck covers the public export. The archived SDK has no factory, so the compatibility test uses the Work writer’s original filename and JSON layout.

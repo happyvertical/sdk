@@ -1,4 +1,5 @@
 export { createNomadSandboxBackend } from './nomad.js';
+export { createFileNomadSandboxJournal } from './nomad-journal.js';
 export {
   createNomadTransport,
   type NomadTransportOptions,

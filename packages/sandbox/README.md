@@ -84,3 +84,17 @@ const backend = createNomadSandboxBackend({
 The transport has independent whole-operation deadlines (HTTP 30 seconds, upgrade 15 seconds, WebSocket send 15 seconds), including credential lookup. A successful upgrade detaches the handshake deadline, permitting job-long streaming under the sandbox process's own deadline. Configurable options cap HTTP request body (64 KiB), response (4 MiB), WebSocket message including fragments (1 MiB), queued bytes (2 MiB), and queued messages (1024). HTTP responses also cap chunk count (4096); WebSocket receiver caps fragments and buffered chunks (1024 each). Each outgoing text send resolves after the WebSocket write callback; concurrent caller sends fail. Ping replies share bounded outgoing capacity and failures terminate the socket. Slow readers, fragmented message overflow, malformed/binary messages and abrupt close propagate bounded errors or connection EOF. Explicit close terminates the socket immediately; the backend performs allocation cleanup after disconnect, cancel or timeout. All limits can be tightened to fit the host deployment.
 
 Protocol references: [Nomad ACL authentication](https://developer.hashicorp.com/nomad/api-docs#authentication), [Nomad allocation exec](https://developer.hashicorp.com/nomad/api-docs/allocations#exec-allocation), and [`ws` 8.21.0 supported client options](https://github.com/websockets/ws/blob/8.21.0/doc/ws.md).
+
+## Local filesystem custody
+
+Use `createFileNomadSandboxJournal(directory)` as the backend's `journal` for a single POSIX host with a local filesystem that supports atomic rename and directory fsync.
+
+```ts
+import { createFileNomadSandboxJournal } from '@happyvertical/sandbox';
+
+const journal = createFileNomadSandboxJournal('/srv/nomad/custody');
+```
+
+Provision the existing directory as an absolute, canonical path owned by the host account with owner-only permissions, under trusted parents. Keep the path stable while the journal runs and outside worker access. Each save atomically replaces an owner-only JSON record of at most 64 KiB and syncs it before returning. Committed saves survive rejected callbacks. The layout matches the Work host journal's SHA-256-derived `.json` records and `.lock` directories.
+
+One journal instance queues actions for each ID. A concurrent holder in another instance or process, or a lock left after a crash or uncertain write, causes an `uncertain` error. Keep the lock until an operator verifies no writer is active and reconciles the journal with Nomad. For hosts on multiple machines, supply a durable journal with shared locking.
