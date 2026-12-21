@@ -1,5 +1,13 @@
 # @happyvertical/utils
 
+## 0.124.5
+
+### Patch Changes
+
+- ### Features
+
+  - add scoped Nomad sandbox and host transport (#1655) (sandbox)
+
 ## 0.124.4
 
 ### Patch Changes
