@@ -2,8 +2,8 @@
   "name": "@happyvertical/utils",
   "path": "packages/utils",
   "position": {
-    "index": 32,
-    "count": 34
+    "index": 33,
+    "count": 35
   },
   "description": "Foundation utilities for ID generation, date parsing, URL handling, string conversion, error handling, and logging",
   "provides": [

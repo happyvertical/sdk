@@ -2,8 +2,8 @@
   "name": "@happyvertical/sql",
   "path": "packages/sql",
   "position": {
-    "index": 30,
-    "count": 34
+    "index": 31,
+    "count": 35
   },
   "description": "Database interface and portable expressions for SQLite, PostgreSQL, and DuckDB",
   "provides": [

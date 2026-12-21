@@ -213,6 +213,7 @@ const sidebars: SidebarsConfig = {
     { type: 'doc', id: 'json', label: '@happyvertical/json' },
     { type: 'doc', id: 'projects', label: '@happyvertical/projects' },
     { type: 'doc', id: 'repos', label: '@happyvertical/repos' },
+    { type: 'doc', id: 'sandbox', label: '@happyvertical/sandbox' },
     { type: 'doc', id: 'sdk-mcp', label: '@happyvertical/sdk-mcp' },
     { type: 'doc', id: 'secrets', label: '@happyvertical/secrets' },
     { type: 'doc', id: 'social', label: '@happyvertical/social' },

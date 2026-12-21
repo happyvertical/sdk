@@ -110,6 +110,7 @@ These packages form the foundation everything else builds on.
 | Package | Description |
 |---------|-------------|
 | [**@happyvertical/repos**](./packages/repos/README.md) | Repository interface for GitHub (with GitLab, Bitbucket, Azure DevOps planned). Issues, PRs, labels, comments, assignments, and search. |
+| [**@happyvertical/sandbox**](./packages/sandbox/README.md) | Scoped job-long sandbox execution and a Nomad Docker allocation backend with bidirectional process streams. |
 | [**@happyvertical/projects**](./packages/projects/README.md) | Project management adapter for GitHub Projects V2 (with Jira, ZenHub, Linear planned). Add items, update statuses, manage custom fields. |
 | [**@happyvertical/github-actions**](./packages/github-actions/README.md) | Reusable GitHub Actions utilities: AI-powered issue triage, implementation planning, Definition of Ready validation, and standardized label management. |
 | [**@happyvertical/sdk-mcp**](./packages/sdk-mcp/README.md) | MCP server that routes developer queries to the right package documentation. Exposes `ask`, `list-packages`, and `get-docs` tools; runs as a stdio subprocess. |

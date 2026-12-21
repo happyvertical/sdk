@@ -1,0 +1,59 @@
+{
+  "name": "@happyvertical/sandbox",
+  "version": "0.124.4",
+  "description": "Scoped job-long sandboxes and Nomad allocation process transport",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "AGENT.md",
+    "metadata.json",
+    "TEST-MATRIX.md"
+  ],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/happyvertical/sdk.git",
+    "directory": "packages/sandbox"
+  },
+  "bugs": {
+    "url": "https://github.com/happyvertical/sdk/issues"
+  },
+  "homepage": "https://github.com/happyvertical/sdk/tree/main/packages/sandbox#readme",
+  "scripts": {
+    "test": "vitest --config ../../vitest.package.config.ts run",
+    "test:watch": "vitest --config ../../vitest.package.config.ts",
+    "build": "vite build",
+    "build:watch": "vite build --watch",
+    "clean": "rm -rf dist docs *.tsbuildinfo",
+    "dev": "npm run build:watch & npm run test:watch",
+    "typecheck": "tsc --noEmit --project tsconfig.json"
+  },
+  "keywords": [
+    "sandbox",
+    "nomad",
+    "worker",
+    "process"
+  ],
+  "author": "willgriffin@gmail.com",
+  "license": "ISC",
+  "devDependencies": {
+    "@types/node": "25.0.10",
+    "typescript": "5.9.3",
+    "vite": "8.1.4",
+    "vite-plugin-dts": "4.5.4",
+    "vitest": "4.1.10"
+  }
+}
