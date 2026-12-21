@@ -132,6 +132,28 @@ it('retains the lock after an uncertain save and removes its temporary file', as
   expect(action).not.toHaveBeenCalled();
 });
 
+it('returns a sanitized uncertain error and preserves the record when releasing the lock fails', async () => {
+  const journal = createFileNomadSandboxJournal(directory);
+  const result = journal.withLock(id, async (_previous, save) => {
+    await save(record);
+    // Impede rmdir on the actual filesystem without disturbing the saved record.
+    await mkdir(join(lockPath, 'release-fault'), { mode: 0o700 });
+  });
+  await expect(result).rejects.toMatchObject({
+    name: 'SandboxError',
+    message: 'Sandbox uncertain',
+    code: 'uncertain',
+  });
+  await expect(result).rejects.not.toHaveProperty('path');
+  expect(JSON.parse(await readFile(recordPath, 'utf8'))).toEqual(record);
+
+  const action = vi.fn(async () => {});
+  await expect(journal.withLock(id, action)).rejects.toMatchObject({
+    code: 'uncertain',
+  });
+  expect(action).not.toHaveBeenCalled();
+});
+
 it('drains pending writes before unlocking and fences an escaped save callback', async () => {
   const journal = createFileNomadSandboxJournal(directory);
   const escapedSave = await journal.withLock(id, async (_previous, save) => {

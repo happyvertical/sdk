@@ -92,7 +92,7 @@ async function openDirectory(directory: string, uid: number) {
       throw new SandboxError('denied');
     return handle;
   } catch {
-    await handle.close();
+    await handle.close().catch(() => {});
     throw new SandboxError('denied');
   }
 }
@@ -131,8 +131,13 @@ async function loadRecord(path: string, uid: number) {
     }
     if (offset > maxRecordBytes) throw new SandboxError('denied');
     return decodeRecord(contents.subarray(0, offset));
+  } catch (error) {
+    if (error instanceof SandboxError) throw error;
+    throw new SandboxError('unavailable');
   } finally {
-    await file.close();
+    await file.close().catch(() => {
+      throw new SandboxError('unavailable');
+    });
   }
 }
 
@@ -150,6 +155,15 @@ async function writeRecord(directory: string, path: string, contents: Buffer) {
   } catch (error) {
     await unlink(temporary).catch(() => {});
     throw error;
+  }
+}
+
+async function releaseLock(lock: string, directory: FileHandle) {
+  try {
+    await rmdir(lock);
+    await directory.sync();
+  } catch {
+    throw new SandboxError('uncertain');
   }
 }
 
@@ -213,14 +227,13 @@ export function createFileNomadSandboxJournal(
         try {
           await saving;
         } finally {
-          if (!saveFailed) {
-            await rmdir(lock);
-            await handle.sync();
-          }
+          if (!saveFailed) await releaseLock(lock, handle);
         }
       }
     } finally {
-      await handle.close();
+      await handle.close().catch(() => {
+        throw new SandboxError('uncertain');
+      });
     }
   }
 

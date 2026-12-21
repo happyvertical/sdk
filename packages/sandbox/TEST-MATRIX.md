@@ -39,6 +39,7 @@ The SDK extends its journal contract with the existing Work filesystem layout. T
 | --- | --- | --- | --- | --- | --- |
 | Durable intent | Host save followed by callback failure | Later instance reads the saved intent and updates it | Invalid or oversized records never become custody state | File and directory sync, atomic rename, legacy JSON layout | Filesystem integration |
 | Exclusive ownership | Concurrent same-ID actions | Same instance queues; different IDs can proceed | A second instance or retained lock refuses entry; an escaped save cannot write after callback | Independent instances sharing an atomic directory lock | Filesystem integration |
+| Release failure | Filesystem error after a host action saved a record | Successful release permits the next action to read the committed record | Failed directory removal returns sanitized `uncertain` and preserves both the committed record and the lock | Real POSIX directory made nonempty during the callback | Filesystem regression |
 | Private custody | Host opens pre-provisioned directory and records | Canonical private directory and owner-only files | Relative or symlinked paths, public/nonregular/linked files, corrupt records fail closed | POSIX ownership, no-follow file open, bounded decoding | Filesystem integration |
 
 Validation: `pnpm --filter @happyvertical/sandbox test src/nomad-journal.test.ts`; package typecheck covers the public export. The archived SDK has no factory, so the compatibility test uses the Work writer’s original filename and JSON layout.
