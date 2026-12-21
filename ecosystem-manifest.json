@@ -1296,7 +1296,9 @@
       "requires": {
         "workspace": [],
         "externalHappyVertical": [],
-        "external": []
+        "external": [
+          "ws"
+        ]
       },
       "dependents": [],
       "stability": {

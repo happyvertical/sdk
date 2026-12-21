@@ -56,4 +56,45 @@ The SDK rejects absolute paths outside the workspace, traversal components, NUL,
 
 ## Validation
 
-`pnpm --filter @happyvertical/sandbox test` runs the offline lifecycle and protocol fixtures, including a real child process behind the injected Nomad transport. See [test matrix](./TEST-MATRIX.md). Package build and public types use the normal SDK workspace commands. Live Nomad scheduling, real ACL/network policy, credential provisioning and an approved image helper are deployment-dependent and need integration validation before activation.
+`pnpm --filter @happyvertical/sandbox test` runs the offline lifecycle and protocol fixtures, including a real child process behind the injected Nomad transport. OpenSSL CLI is required only for the concrete transport’s ephemeral loopback TLS fixture. See [test matrix](./TEST-MATRIX.md). Package build and public types use the normal SDK workspace commands. Live Nomad scheduling, real ACL/network policy, credential provisioning and an approved image helper are deployment-dependent and need integration validation before activation.
+
+## Concrete authenticated host transport
+
+For Node hosts, `createNomadTransport` implements the trusted HTTP and WebSocket client using Node HTTP/TLS and the pinned `ws` client. Hosts can continue injecting their own `NomadTransport` when deployment-specific routing requires one.
+
+```ts
+import { createNomadSandboxBackend, createNomadTransport } from '@happyvertical/sandbox';
+import type { NomadSandboxOptions } from '@happyvertical/sandbox';
+
+declare const hostOptions: Omit<NomadSandboxOptions, 'transport'>;
+declare const nomadOrigin: string; // operator configuration, e.g. https origin
+declare function readHostNomadToken(signal: AbortSignal): Promise<string>;
+
+const backend = createNomadSandboxBackend({
+  ...hostOptions,
+  transport: createNomadTransport({
+    baseUrl: nomadOrigin,
+    resolveToken: readHostNomadToken,
+  }),
+});
+```
+
+`resolveToken` is a host-owned callback to existing credential custody. It receives the operation's abort signal and resolves the current token for each request/upgrade; the SDK only sends it in `X-Nomad-Token`. The origin must be the exact HTTPS Nomad origin with no path/query/userinfo/fragment, and TLS verifies the server certificate and hostname. A host-private CA can be supplied as `ca`. `allowInsecureLoopback: true` permits a literal `http://127.0.0.1` or `http://[::1]` origin for offline local fixtures only. HTTP and WebSocket redirects are refused, including same-origin redirects. The transport does not forward credentials to other origins, use proxy configuration, enable WebSocket compression, or return raw upstream HTTP error bodies, close reasons, or transport error causes. The API path and query allowlist covers the existing sandbox backend's list, dispatch, allocation read, deregistration and non-TTY exec calls. Scope authorization and durable custody stay with the sandbox backend and host.
+
+The transport has independent whole-operation deadlines (HTTP 30 seconds, upgrade 15 seconds, WebSocket send 15 seconds), including credential lookup. A successful upgrade detaches the handshake deadline, permitting job-long streaming under the sandbox process's own deadline. Configurable options cap HTTP request body (64 KiB), response (4 MiB), WebSocket message including fragments (1 MiB), queued bytes (2 MiB), and queued messages (1024). HTTP responses also cap chunk count (4096); WebSocket receiver caps fragments and buffered chunks (1024 each). Each outgoing text send resolves after the WebSocket write callback; concurrent caller sends fail. Ping replies share bounded outgoing capacity and failures terminate the socket. Slow readers, fragmented message overflow, malformed/binary messages and abrupt close propagate bounded errors or connection EOF. Explicit close terminates the socket immediately; the backend performs allocation cleanup after disconnect, cancel or timeout. All limits can be tightened to fit the host deployment.
+
+Protocol references: [Nomad ACL authentication](https://developer.hashicorp.com/nomad/api-docs#authentication), [Nomad allocation exec](https://developer.hashicorp.com/nomad/api-docs/allocations#exec-allocation), and [`ws` 8.21.0 supported client options](https://github.com/websockets/ws/blob/8.21.0/doc/ws.md).
+
+## Local filesystem custody
+
+Use `createFileNomadSandboxJournal(directory)` as the backend's `journal` for a single POSIX host with a local filesystem that supports atomic rename and directory fsync.
+
+```ts
+import { createFileNomadSandboxJournal } from '@happyvertical/sandbox';
+
+const journal = createFileNomadSandboxJournal('/srv/nomad/custody');
+```
+
+Provision the existing directory as an absolute, canonical path owned by the host account with owner-only permissions, under trusted parents. Keep the path stable while the journal runs and outside worker access. Each save atomically replaces an owner-only JSON record of at most 64 KiB and syncs it before returning. Committed saves survive rejected callbacks. The layout matches the Work host journal's SHA-256-derived `.json` records and `.lock` directories.
+
+One journal instance queues actions for each ID. A concurrent holder in another instance or process, or a lock left after a crash or uncertain write, causes an `uncertain` error. An I/O failure during release also returns `uncertain` without exposing the custody path. Saved records remain committed. If the lock remains, keep it until an operator verifies no writer is active and reconciles the journal with Nomad. For hosts on multiple machines, supply a durable journal with shared locking.
