@@ -2,8 +2,8 @@
   "name": "@happyvertical/video",
   "path": "packages/video",
   "position": {
-    "index": 33,
-    "count": 34
+    "index": 34,
+    "count": 35
   },
   "description": "Video processing utilities with adapter pattern for composition and transcoding",
   "provides": [

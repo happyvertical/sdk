@@ -2,8 +2,8 @@
   "name": "@happyvertical/sdk-mcp",
   "path": "packages/sdk-mcp",
   "position": {
-    "index": 24,
-    "count": 34
+    "index": 25,
+    "count": 35
   },
   "description": "MCP server for HAVE SDK - Routes queries to package experts using AGENT.md files",
   "provides": [

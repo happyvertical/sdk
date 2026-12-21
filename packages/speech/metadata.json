@@ -2,8 +2,8 @@
   "name": "@happyvertical/speech",
   "path": "packages/speech",
   "position": {
-    "index": 28,
-    "count": 34
+    "index": 29,
+    "count": 35
   },
   "description": "Speech provider abstraction for STT and TTS backends",
   "provides": [

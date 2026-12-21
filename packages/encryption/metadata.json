@@ -3,7 +3,7 @@
   "path": "packages/encryption",
   "position": {
     "index": 10,
-    "count": 34
+    "count": 35
   },
   "description": "Unified encryption and cryptography operations with adapter-based architecture",
   "provides": [

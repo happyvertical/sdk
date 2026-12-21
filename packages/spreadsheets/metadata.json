@@ -2,8 +2,8 @@
   "name": "@happyvertical/spreadsheets",
   "path": "packages/spreadsheets",
   "position": {
-    "index": 29,
-    "count": 34
+    "index": 30,
+    "count": 35
   },
   "description": "Bounded browser-safe XLSX and CSV adapters with structural workbook profiling",
   "provides": [

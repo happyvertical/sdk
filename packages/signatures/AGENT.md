@@ -7,7 +7,7 @@ Provider-neutral e-signature workflows with a BoldSign adapter
 ## Package Map
 - Package: `@happyvertical/signatures`
 - Hierarchy path: `@happyvertical/sdk > packages > signatures`
-- Workspace position: `26 of 34` local packages
+- Workspace position: `27 of 35` local packages
 - Internal dependencies: none
 - Internal dependents: none
 - Knowledge graph files: `AGENT.md`, `metadata.json`, `ecosystem-manifest.json`
