@@ -36,10 +36,10 @@ allowBuilds:
 # old SDK versions. The catalog + overrides below keep everything aligned.
 catalog:
   '@happyvertical/ocr': ^0.61.1
-  '@happyvertical/pdf': ^0.65.9
-  '@happyvertical/spider': ^1.1
+  '@happyvertical/pdf': ^0.67.3
+  '@happyvertical/spider': ^1.1.14
 
 minimumReleaseAgeExclude:
   - '@happyvertical/ocr@0.61.1'
-  - '@happyvertical/pdf@0.65.9'
-  - '@happyvertical/spider@1.1.13'
+  - '@happyvertical/pdf@0.67.3'
+  - '@happyvertical/spider@1.1.14'

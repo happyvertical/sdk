@@ -75,8 +75,8 @@ test('Documents catalog ranges accept the audited released dependency family', (
   const catalog = readCatalog();
   const releasedDependencies = {
     '@happyvertical/ocr': '0.61.1',
-    '@happyvertical/pdf': '0.65.9',
-    '@happyvertical/spider': '1.1.13',
+    '@happyvertical/pdf': '0.67.3',
+    '@happyvertical/spider': '1.1.14',
   };
 
   assert.equal(catalog.get('@happyvertical/ocr'), '^0.61.1');
