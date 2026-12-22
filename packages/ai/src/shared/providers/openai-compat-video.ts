@@ -52,6 +52,7 @@ import type {
   VoiceListOptions,
 } from '../types';
 import { AIError, AuthenticationError } from '../types';
+import { stripTrailingSlashes } from './trailing-slashes';
 import { emitUsage } from './usage';
 
 /** Raw video-job object shape, following the OpenAI `videos` API. */
@@ -79,7 +80,7 @@ function ensureOpenAICompatVideoOptions(
 
   return {
     ...options,
-    baseUrl: options.baseUrl.trim().replace(/\/+$/, ''),
+    baseUrl: stripTrailingSlashes(options.baseUrl.trim()),
   };
 }
 

@@ -51,6 +51,7 @@ import type {
   VoiceListOptions,
 } from '../types';
 import { AIError, AuthenticationError } from '../types';
+import { stripTrailingSlashes } from './trailing-slashes';
 import { emitUsage } from './usage';
 
 const PROVIDER = 'laya';
@@ -314,9 +315,10 @@ function serverRoot(value: string | undefined): string {
       'Laya baseUrl must not contain credentials, a query, or a fragment',
       { provider: PROVIDER },
     );
-  const path = url.pathname
-    .replace(/\/+$/, '')
-    .replace(/\/v1(\/systemone)?$/, '');
+  const path = stripTrailingSlashes(url.pathname).replace(
+    /\/v1(\/systemone)?$/,
+    '',
+  );
   return `${url.origin}${path}`;
 }
 

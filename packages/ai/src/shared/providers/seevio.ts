@@ -41,6 +41,7 @@ import type {
   VoiceListOptions,
 } from '../types';
 import { AIError, AuthenticationError } from '../types';
+import { stripTrailingSlashes } from './trailing-slashes';
 import { emitUsage } from './usage';
 
 const DEFAULT_BASE_URL = 'https://api.seevio.ai';
@@ -95,9 +96,9 @@ interface SeevioInput {
 }
 
 function ensureOptions(options: SeevioOptions): SeevioOptions {
-  const baseUrl = (options.baseUrl || DEFAULT_BASE_URL)
-    .trim()
-    .replace(/\/+$/, '');
+  const baseUrl = stripTrailingSlashes(
+    (options.baseUrl || DEFAULT_BASE_URL).trim(),
+  );
   const parsedBaseUrl = new URL(baseUrl);
   if (parsedBaseUrl.protocol !== 'https:') {
     throw new ValidationError('seevio baseUrl must use HTTPS', {
@@ -111,7 +112,7 @@ function ensureOptions(options: SeevioOptions): SeevioOptions {
     const parsed = new URL(origin);
     if (
       parsed.protocol !== 'https:' ||
-      parsed.origin !== origin.replace(/\/+$/, '')
+      parsed.origin !== stripTrailingSlashes(origin)
     ) {
       throw new ValidationError(
         'seevio resultUrlOrigins must contain HTTPS origins only',
@@ -134,7 +135,7 @@ function ensureOptions(options: SeevioOptions): SeevioOptions {
   return {
     ...options,
     baseUrl,
-    resultUrlOrigins: origins.map((origin) => origin.replace(/\/+$/, '')),
+    resultUrlOrigins: origins.map((origin) => stripTrailingSlashes(origin)),
   };
 }
 
