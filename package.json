@@ -35,7 +35,7 @@
     "lint": "turbo run lint",
     "lint:fix": "turbo run lint -- --apply",
     "clean": "turbo run clean",
-    "build": "turbo run build --filter='!@happyvertical/docs' && node scripts/build-capability-catalog.mjs",
+    "build": "turbo run build && node scripts/build-capability-catalog.mjs",
     "build:clean": "turbo run clean && pnpm build",
     "typecheck": "turbo run typecheck",
     "mcp:setup-project": "cp scripts/mcp-smrt.sh ./scripts/ && chmod +x ./scripts/mcp-smrt.sh",
