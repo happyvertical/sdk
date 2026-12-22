@@ -193,6 +193,24 @@ describe('GoogleDriveProvider over the real Google clients', () => {
     await closed;
   });
 
+  it.each([
+    ['new', Buffer.from('uploaded ✓')],
+    ['new empty', Buffer.alloc(0)],
+  ])('uploads a %s file as multipart media', async (_label, content) => {
+    handler = (request, response) =>
+      request.method === 'POST'
+        ? json(response, 200, { id: 'new-1' })
+        : json(response, 200, { files: [] });
+
+    await provider().write('note.txt', content);
+
+    const upload = requests.find((r) => r.method === 'POST');
+    expect(upload?.url.pathname).toBe('/upload/drive/v3/files');
+    expect(upload?.url.searchParams.get('uploadType')).toBe('multipart');
+    expect(upload?.body.includes(content)).toBe(true);
+    expect(upload?.body.toString()).toContain('"parents":["folder-1"]');
+  });
+
   it('replaces the content of an existing file', async () => {
     const content = Buffer.from([0, 255, 128, 10]);
     const base = serveFile(Buffer.alloc(0));
@@ -259,5 +277,23 @@ describe('GoogleDriveProvider over the real Google clients', () => {
       code: 'EAGAIN',
     });
     expect(requests).toHaveLength(4);
+  }, 30_000);
+
+  it('recovers from a transient 503 but never replays an upload', async () => {
+    let reads = 0;
+    handler = (request, response) => {
+      if (request.method === 'POST')
+        return json(response, 503, apiError(503, 'backendError'));
+      reads += 1;
+      return reads === 1
+        ? json(response, 503, apiError(503, 'backendError'))
+        : json(response, 200, { files: [] });
+    };
+
+    await expect(provider().write('note.txt', 'x')).rejects.toMatchObject({
+      code: '503',
+    });
+    expect(requests.filter((r) => r.method === 'POST')).toHaveLength(1);
+    expect(reads).toBe(2);
   }, 30_000);
 });
