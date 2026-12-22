@@ -101,6 +101,7 @@ export {
   type AggregateSelectExpr,
   type AggregateSpec,
   type AggregateTimeBucketUnit,
+  type BuildAggregateOptions,
   bucketExpr,
   buildAggregate,
 } from './aggregate.js';

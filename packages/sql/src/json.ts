@@ -27,6 +27,7 @@ import {
   createHandleProvenance,
   type TransactionScopeKind,
 } from './shared/handle-provenance';
+import { describeWhere } from './shared/raw-key';
 import { redactDatabaseUrl } from './shared/redact-database-url';
 import { refuseReopen } from './shared/reopen';
 import { createTransactionLock } from './shared/transaction-lock';
@@ -1672,7 +1673,7 @@ async function createJSONDatabase(
       if (!inserted) {
         throw new DatabaseError('Failed to insert and retrieve record', {
           table,
-          where,
+          where: describeWhere(where),
           data,
         });
       }
@@ -1767,7 +1768,7 @@ async function createJSONDatabase(
       } catch (e) {
         throw new DatabaseError('Failed to count records in table', {
           table,
-          where,
+          where: describeWhere(where),
           originalError: formatDbError(e),
         });
       }

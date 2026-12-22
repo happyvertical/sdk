@@ -8,6 +8,7 @@ import {
   isLegacyNumericSqlToken,
   renderIdentifier,
 } from './alter-utils.js';
+import { markRawKey, readRawKey } from './raw-key.js';
 import type { WhereClause } from './types.js';
 
 /**
@@ -637,22 +638,6 @@ declare const rawSqlKeyBrand: unique symbol;
 export type RawSqlKey = string & { readonly [rawSqlKeyBrand]: true };
 
 /**
- * Marks a condition key as caller-authored SQL text.
- *
- * A fixed, non-secret sentinel rather than a random per-process token. A random
- * token has to travel inside the key, which means it reaches every place a key
- * is echoed — error messages, logs, each adapter's `DatabaseError` context — and
- * one disclosure would let a caller mint raw keys for the life of the process.
- * A registry of minted expressions avoids that but is not referentially
- * transparent: it would make `raw('revenue >')` in one query change what the
- * plain key `'revenue >'` means in every other one.
- *
- * The NUL delimiters cannot appear in an identifier or in SQL a developer would
- * write, so the marker never collides with a legitimate key.
- */
-const RAW_KEY_PREFIX = '\u0000hv-sql-raw\u0000';
-
-/**
  * Marks a WHERE-clause key as SQL expression text rather than an identifier.
  *
  * {@link buildWhere} validates every condition key as a plain identifier. Wrap a
@@ -668,16 +653,21 @@ const RAW_KEY_PREFIX = '\u0000hv-sql-raw\u0000';
  * Never build the argument from end-user input. `raw()` is an assertion that
  * the caller, not the request, authored this SQL.
  *
- * The returned key carries a marker, so it is a distinct string from the bare
- * expression: minting `raw('revenue >')` never changes what the plain key
- * `'revenue >'` means anywhere else.
+ * The returned key is a string carrying a tag, specific to the expression, that
+ * only this process can make. Data (a request body, a stored document) cannot
+ * contain a key that turns other text into SQL: such a key is an ordinary one
+ * and is rejected unless it is a plain identifier. The consequences:
  *
- * The marker is a fixed sentinel, not a secret. It stops an expression key being
- * used by accident — the shape of the key no longer grants raw access, a call to
- * `raw()` does — but a caller that controls a whole key string verbatim,
- * including the NUL-delimited marker, can still reproduce it. Validate at your
- * own trust boundary; do not rely on this as the only barrier against hostile
- * input.
+ * - Use the result as an object key in the same process. Copying the object,
+ *   by spread, `Object.entries` or JSON within the process, keeps it valid.
+ * - Do not store it or send it to another process or worker thread; it is
+ *   refused there. Send the inputs and call `raw()` where the query is built.
+ * - Do not send it to a client: whoever holds an exact copy can use that one
+ *   expression again while the process runs. Errors from this package omit it.
+ * - Do not depend on its spelling, or compare it with a literal.
+ *
+ * The bare expression stays an ordinary key: `raw('revenue >')` never changes
+ * what `'revenue >'` means anywhere else.
  *
  * Enforcement is at runtime: `WhereClause` keys are plain `string`, so a
  * computed key widens and TypeScript will not reject an unmarked expression key
@@ -693,16 +683,20 @@ const RAW_KEY_PREFIX = '\u0000hv-sql-raw\u0000';
  * @param expression - SQL field or expression text, optionally ending in a
  *   supported operator (for example `SUM(total) >`)
  * @returns A branded key for use in a {@link WhereClause}
- * @throws If the expression is empty
+ * @throws If the expression is empty or contains a NUL character
  */
 export function raw(expression: string): RawSqlKey {
   // Unwrap first so raw(raw(x)) === raw(x) and a marker can never nest into the
   // emitted SQL.
-  const trimmed = unwrapRawKey(expression).key.trim();
+  const trimmed = (readRawKey(expression) ?? expression).trim();
   if (!trimmed) {
     throw new Error('raw() requires a non-empty SQL expression');
   }
-  return `${RAW_KEY_PREFIX}${trimmed}` as RawSqlKey;
+  // Also catches a marker made elsewhere, which must not be adopted here.
+  if (trimmed.includes('\0')) {
+    throw new Error('raw() expressions must not contain a NUL character');
+  }
+  return markRawKey(trimmed) as RawSqlKey;
 }
 
 /**
@@ -713,9 +707,10 @@ export function unwrapRawKey(fullKey: string): {
   key: string;
   isRaw: boolean;
 } {
-  return fullKey.startsWith(RAW_KEY_PREFIX)
-    ? { key: fullKey.slice(RAW_KEY_PREFIX.length), isRaw: true }
-    : { key: fullKey, isRaw: false };
+  const expression = readRawKey(fullKey);
+  return expression === undefined
+    ? { key: fullKey, isRaw: false }
+    : { key: expression, isRaw: true };
 }
 
 export function parseConditionKey(fullKey: string): {
@@ -782,7 +777,7 @@ const buildCondition = (
       )
         throw error;
       throw new Error(
-        `${error.message}. Condition keys must be plain identifiers; wrap developer-authored SQL expressions in raw().`,
+        `${error.message}. Condition keys must be plain identifiers; wrap developer-authored SQL expressions in raw(), in the process that runs the query.`,
       );
     }
   }
@@ -863,8 +858,10 @@ const buildCondition = (
  * buildWhere({ [raw('LOWER(status) =')]: 'paid' });
  * ```
  *
- * `raw()` is the only way to reach expression text, so mapping untrusted input
- * into a condition key throws rather than emitting attacker-controlled SQL.
+ * `raw()` is the only way to reach expression text, and its marker cannot be
+ * written in data, so mapping untrusted input into a condition key throws
+ * rather than emitting it as SQL. A plain key still names any column: check
+ * which columns a request may filter on.
  *
  * @returns Object containing the SQL clause and array of values
  * @throws If a key that is not wrapped in {@link raw} is not a plain identifier
