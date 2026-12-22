@@ -12,6 +12,7 @@ import {
   SendError,
   TimeoutError,
 } from '../shared/errors';
+import { formatAddress } from '../shared/headers';
 import type {
   AdapterType,
   EmailClientCapabilities,
@@ -93,16 +94,14 @@ export class SMTPAdapter extends BaseEmailClient {
       // Build mail options - cast to any due to nodemailer's incomplete type definitions
       // biome-ignore lint/suspicious/noExplicitAny: nodemailer SendMailOptions doesn't include all properties we use
       const mailOptions: any = {
-        from: this.formatEmailAddress(message.from),
-        to: message.to.map((addr) => this.formatEmailAddress(addr)),
-        cc: message.cc?.map((addr) => this.formatEmailAddress(addr)),
-        bcc: message.bcc?.map((addr) => this.formatEmailAddress(addr)),
+        from: formatAddress(message.from),
+        to: message.to.map((addr) => formatAddress(addr)),
+        cc: message.cc?.map((addr) => formatAddress(addr)),
+        bcc: message.bcc?.map((addr) => formatAddress(addr)),
         subject: message.subject,
         text: message.text,
         html: message.html,
-        replyTo: message.replyTo
-          ? this.formatEmailAddress(message.replyTo)
-          : undefined,
+        replyTo: message.replyTo ? formatAddress(message.replyTo) : undefined,
         inReplyTo: message.inReplyTo,
         references: message.references,
         attachments: message.attachments?.map((att) => ({
@@ -147,18 +146,6 @@ export class SMTPAdapter extends BaseEmailClient {
     } catch (error) {
       throw this.mapSMTPError(error);
     }
-  }
-
-  /**
-   * Format email address for Nodemailer
-   */
-  private formatEmailAddress(addr: { address: string; name?: string }): string {
-    if (addr.name) {
-      // Escape backslashes and quotes so the name stays one quoted string
-      const name = addr.name.replace(/[\\"]/g, '\\$&');
-      return `"${name}" <${addr.address}>`;
-    }
-    return addr.address;
   }
 
   /**

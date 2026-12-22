@@ -231,6 +231,36 @@ describe('SMTP address formatting', () => {
     expect(server.connectionCount()).toBe(0);
   });
 
+  it('keeps every value inside its own header', async () => {
+    const server = await startServer(plaintext);
+    const client = createClient({ port: server.port });
+    const extra = '\r\nX-Extra: 1';
+    await client.send(
+      {
+        ...message,
+        from: { address: 'sender@example.test', name: `S${extra}` },
+        replyTo: { address: `reply@example.test${extra}` },
+        subject: `Hello${extra}`,
+        inReplyTo: `<a@example.test>${extra}`,
+        references: [`<a@example.test>${extra}`],
+        messageId: `<id@example.test>${extra}`,
+        headers: { 'X-Custom': `a${extra}`, [`X-Name${extra}`]: 'b' },
+        attachments: [
+          {
+            filename: `a.txt"${extra}`,
+            contentType: `text/plain${extra}`,
+            contentId: `cid${extra}`,
+            size: 1,
+            content: Buffer.from('x'),
+          },
+        ],
+      },
+      { priority: 'high' },
+    );
+    expect(server.deliveries[0].to).toEqual(['to@example.test']);
+    expect(server.deliveries[0].raw).not.toMatch(/^X-Extra:/im);
+  });
+
   it('encodes internationalized domains', async () => {
     const server = await startServer(plaintext);
     const client = createClient({ port: server.port });
