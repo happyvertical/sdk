@@ -2,6 +2,7 @@
  * Gmail adapter using Gmail API with OAuth2
  */
 
+import { randomUUID } from 'node:crypto';
 import type { OAuth2Client } from 'google-auth-library';
 import type { gmail_v1 } from 'googleapis';
 import { simpleParser } from 'mailparser';
@@ -621,8 +622,9 @@ export class GmailAdapter extends BaseEmailClient {
     options?: SendOptions,
   ): string {
     const lines: string[] = [];
-    const mixedBoundary = 'mixed-boundary';
-    const altBoundary = 'alt-boundary';
+    // Unique per message, so message content cannot match them
+    const mixedBoundary = `mixed-${randomUUID()}`;
+    const altBoundary = `alt-${randomUUID()}`;
     const hasAttachments =
       message.attachments && message.attachments.length > 0;
 

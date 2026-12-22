@@ -275,4 +275,26 @@ describe('Gmail MIME parts stay separate', () => {
         : 'report.pdf',
     );
   });
+
+  it.each([
+    'mixed-boundary',
+    'alt-boundary',
+  ])('body text naming %s stays text', async (boundary) => {
+    const text = `Hi\r\n--${boundary}\r\nContent-Type: application/x-other; name="other.bin"\r\nContent-Disposition: attachment; filename="other.bin"\r\n\r\nx\r\n--${boundary}--\r\nBye`;
+    const parsed = await simpleParser(
+      await sendRaw({ text, html: '<p>Hi</p>', attachments: [attachment] }),
+    );
+    expect(parsed.attachments.map((a) => a.filename)).toEqual(['report.pdf']);
+    expect(parsed.text).toContain('Bye');
+    expect(parsed.html).toContain('<p>Hi</p>');
+  });
+
+  it('uses new boundaries for every message', async () => {
+    const boundaryOf = (raw: string) => /boundary="([^"]+)"/.exec(raw)?.[1];
+    const first = boundaryOf(await sendRaw({ html: '<p>x</p>' }));
+    api.send.mockClear();
+    const second = boundaryOf(await sendRaw({ html: '<p>x</p>' }));
+    expect(first).toBeTruthy();
+    expect(second).not.toBe(first);
+  });
 });
