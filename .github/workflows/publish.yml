@@ -525,6 +525,11 @@ jobs:
         with:
           node-version: '24.22.1'
           github-packages-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install documentation dependencies
+        run: npm ci
+        working-directory: docs
+        env:
+          NODE_OPTIONS: --max_old_space_size=8192
       - name: Build documentation
         run: pnpm run docs:site:build
         env:
