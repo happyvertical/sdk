@@ -694,6 +694,20 @@ function optionalConfigurationString(
   return value === undefined ? undefined : configurationString(value, context);
 }
 
+/** Remove every trailing `/` */
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end--;
+  return value.slice(0, end);
+}
+
+/** Something before an `@`, then a domain with a dot inside it, no spaces */
+function isEmailLike(value: string): boolean {
+  const at = value.indexOf('@', 1);
+  const dot = value.lastIndexOf('.', value.length - 2);
+  return at !== -1 && dot >= at + 2 && !/\s/.test(value);
+}
+
 function normalizeBaseUrl(value: string): string {
   const raw = configurationString(value, 'BoldSignAdapter apiBaseUrl');
   let url: URL;
@@ -719,7 +733,7 @@ function normalizeBaseUrl(value: string): string {
     );
   }
 
-  return url.toString().replace(/\/+$/, '');
+  return trimTrailingSlashes(url.toString());
 }
 
 function normalizeWebhookSecrets(
@@ -845,7 +859,7 @@ function normalizeSignerInputs(
       `BoldSign signer ${index + 1} email`,
     );
 
-    if (!/^\S+@\S+\.\S+$/.test(email)) {
+    if (!isEmailLike(email)) {
       throw new SignatureInputError(
         `BoldSign signer ${index + 1} email must be valid.`,
       );

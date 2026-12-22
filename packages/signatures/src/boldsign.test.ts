@@ -359,6 +359,56 @@ describe('BoldSignAdapter createRequest', () => {
     ).rejects.toThrow('25 MB aggregate limit');
   });
 
+  it('checks signer email addresses', async () => {
+    const fetch = vi.fn(async () =>
+      jsonResponse({ documentId: 'doc_123' }, 201),
+    );
+    const send = (email: string) =>
+      adapter(fetch).createRequest(
+        baseInput({ signers: [{ ...baseSigner(), email }] }),
+      );
+
+    for (const email of [
+      'alex@example.com',
+      'alex.b+tag@mail.example.co.uk',
+      'a@b@example.com',
+    ]) {
+      await expect(send(email)).resolves.toBeDefined();
+    }
+    for (const email of [
+      'alex',
+      '@example.com',
+      'alex@example',
+      'alex@.com',
+      'alex@example.',
+      'alex b@example.com',
+      `a@${'.'.repeat(100_000)}\n!`,
+      `${'@'.repeat(100_000)}`,
+    ]) {
+      const started = performance.now();
+      await expect(send(email)).rejects.toThrow('email must be valid');
+      expect(performance.now() - started).toBeLessThan(1000);
+    }
+  });
+
+  it('ignores trailing slashes in the API base URL', async () => {
+    const fetch = vi.fn(async (_input: string | URL | Request) =>
+      jsonResponse({ documentId: 'doc_123' }, 201),
+    );
+    await adapter(fetch, {
+      apiBaseUrl: 'https://api.example.com/v1//',
+    }).createRequest(baseInput());
+    expect(String(fetch.mock.calls[0]?.[0])).toMatch(
+      /^https:\/\/api\.example\.com\/v1\/document\//,
+    );
+
+    const started = performance.now();
+    adapter(fetch, {
+      apiBaseUrl: `https://api.example.com${'/'.repeat(100_000)}v1`,
+    });
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it('normalizes access-code, SMS OTP, and identity verification inputs', async () => {
     const fetch = vi.fn(async () =>
       jsonResponse({ documentId: 'doc_123' }, 201),

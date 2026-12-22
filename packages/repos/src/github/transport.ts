@@ -5,6 +5,7 @@ import type {
   ForgeTransport,
   ForgeTransportRequest,
 } from '../forge/types.js';
+import { trimTrailingSlashes } from '../trailing-slashes.js';
 
 export type GitHubTokenSource = string | (() => string | Promise<string>);
 
@@ -66,7 +67,7 @@ function errorCode(status: number, rateLimit?: ForgeRateLimit): ForgeErrorCode {
  * `https://HOST/api/graphql`.
  */
 export function resolveGitHubGraphqlUrl(baseUrl?: string): string {
-  const base = (baseUrl ?? 'https://api.github.com').replace(/\/+$/, '');
+  const base = trimTrailingSlashes(baseUrl ?? 'https://api.github.com');
   if (/\/api\/v3$/i.test(base)) {
     return `${base.replace(/\/v3$/i, '')}/graphql`;
   }
@@ -84,9 +85,8 @@ export class GitHubTransport implements ForgeTransport {
    */
   constructor(options: GitHubTransportOptions) {
     this.token = options.token;
-    this.baseUrl = (options.baseUrl ?? 'https://api.github.com').replace(
-      /\/+$/,
-      '',
+    this.baseUrl = trimTrailingSlashes(
+      options.baseUrl ?? 'https://api.github.com',
     );
     this.fetchImplementation = options.fetch ?? globalThis.fetch;
   }

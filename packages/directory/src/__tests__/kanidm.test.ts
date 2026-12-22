@@ -77,6 +77,26 @@ describe('KanidmAdapter', () => {
     vi.restoreAllMocks();
   });
 
+  it.each([
+    ['https://idm.example.com///', 'https://idm.example.com'],
+    ['https://idm.example.com/base/', 'https://idm.example.com/base'],
+  ])('ignores trailing slashes in the base URL %s', async (baseUrl, root) => {
+    mockOkResponse([]);
+    await new KanidmAdapter({
+      type: 'kanidm',
+      baseUrl,
+      apiToken: 't',
+    }).listUsers();
+    expect(mockFetch.mock.calls[0][0]).toBe(`${root}/v1/person`);
+  });
+
+  it('accepts a base URL with a long run of slashes quickly', () => {
+    const baseUrl = `https://idm.example.com${'/'.repeat(100_000)}x`;
+    const started = performance.now();
+    new KanidmAdapter({ type: 'kanidm', baseUrl, apiToken: 't' });
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   describe('testConnection', () => {
     it('should return true when auth succeeds', async () => {
       mockAuthFlow();
