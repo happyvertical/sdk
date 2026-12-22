@@ -219,7 +219,7 @@ describe('Gmail header values stay in their header', () => {
   it.each([
     'a@example.test\r\nBcc: other@example.test',
     'a@example.test, other@example.test',
-    'Name <a@example.test>',
+    'Name <a@example.test>, other@example.test',
   ])('refuses reply-to address %j', async (address) => {
     await expect(sendRaw({ replyTo: { address } })).rejects.toBeInstanceOf(
       InvalidMessageError,

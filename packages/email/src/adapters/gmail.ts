@@ -13,7 +13,6 @@ import {
   EmailError,
   FolderExistsError,
   FolderNotFoundError,
-  InvalidMessageError,
   MessageNotFoundError,
   SendError,
   TimeoutError,
@@ -38,10 +37,6 @@ import type {
   SendOptions,
   SendResult,
 } from '../shared/types';
-
-/** One addr-spec: no separators, comments or stray quotes around it. */
-const SINGLE_ADDRESS =
-  /^(?:[^\s"(),:;<>@[\\\]\p{Cc}]+|"[^\s"@\\\p{Cc}]+")@(?:[^\s"(),:;<>@[\\\]\p{Cc}]+|\[[\d.]+\])$/u;
 
 /**
  * Gmail adapter implementation using Gmail API
@@ -629,20 +624,11 @@ export class GmailAdapter extends BaseEmailClient {
       message.attachments && message.attachments.length > 0;
 
     // Headers
-    lines.push(`From: ${this.formatEmailAddress(message.from)}`);
-    lines.push(
-      `To: ${message.to.map((a) => this.formatEmailAddress(a)).join(', ')}`,
-    );
-
-    if (message.cc && message.cc.length > 0) {
-      lines.push(
-        `Cc: ${message.cc.map((a) => this.formatEmailAddress(a)).join(', ')}`,
-      );
-    }
-
-    if (message.replyTo) {
-      lines.push(`Reply-To: ${this.formatEmailAddress(message.replyTo)}`);
-    }
+    const { from, to, cc, replyTo } = this.readAddresses(message);
+    if (from) lines.push(`From: ${formatAddress(from)}`);
+    lines.push(`To: ${to.map(formatAddress).join(', ')}`);
+    if (cc.length > 0) lines.push(`Cc: ${cc.map(formatAddress).join(', ')}`);
+    if (replyTo) lines.push(`Reply-To: ${formatAddress(replyTo)}`);
 
     lines.push(`Subject: ${formatHeaderText(message.subject)}`);
     lines.push(
@@ -755,17 +741,6 @@ export class GmailAdapter extends BaseEmailClient {
     }
 
     return lines.join('\r\n');
-  }
-
-  private formatEmailAddress(addr: EmailAddress): string {
-    // The address is written into the header as is, so it must be exactly one.
-    if (!SINGLE_ADDRESS.test(addr.address)) {
-      throw new InvalidMessageError(
-        `Invalid email address: ${addr.address}`,
-        'gmail',
-      );
-    }
-    return formatAddress(addr, { final: true });
   }
 
   private buildGmailQuery(options?: FetchOptions): string {

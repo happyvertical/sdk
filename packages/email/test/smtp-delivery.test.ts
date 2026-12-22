@@ -219,14 +219,21 @@ describe('SMTP address formatting', () => {
   });
 
   it.each([
-    'Team: a@example.test, b@example.test;',
-    'a@example.test, b@example.test',
-    'Name <a@example.test>',
-  ])('refuses %s as a single address', async (address) => {
+    ['to', 'a,b@example.test'],
+    ['cc', 'Team:b@example.test;'],
+    ['bcc', '<b@example.test'],
+    ['replyTo', 'a@example.test, b@example.test'],
+    ['replyTo', 'a@example.test\r\nX-Extra: 1'],
+  ])('refuses before connecting when %s is %j', async (field, address) => {
     const server = await startServer(plaintext);
     const client = createClient({ port: server.port });
     expect(
-      await rejection(client.send({ ...message, to: [{ address }] })),
+      await rejection(
+        client.send({
+          ...message,
+          [field]: field === 'replyTo' ? { address } : [{ address }],
+        }),
+      ),
     ).toBeInstanceOf(InvalidMessageError);
     expect(server.connectionCount()).toBe(0);
   });
@@ -239,7 +246,7 @@ describe('SMTP address formatting', () => {
       {
         ...message,
         from: { address: 'sender@example.test', name: `S${extra}` },
-        replyTo: { address: `reply@example.test${extra}` },
+        replyTo: { address: 'reply@example.test', name: `R${extra}` },
         subject: `Hello${extra}`,
         inReplyTo: `<a@example.test>${extra}`,
         references: [`<a@example.test>${extra}`],

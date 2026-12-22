@@ -9,6 +9,25 @@ const NON_ASCII = /[^\p{ASCII}]/u;
 /** Names readable without quotes: atoms, spaces and the customary period. */
 const PLAIN_NAME = /^[\w!#$%&'*+\-/=?^`{|}~. ]+$/;
 const MEDIA_TYPE = /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+(\s*;.*)?$/;
+/** The start of an RFC 2047 encoded word, which readers decode. */
+const ENCODED_WORD_START = '=?';
+const ATOM = '[^\\s"(),:;<>@[\\\\\\]\\p{Cc}]+';
+const QUOTED_LOCAL = '"(?:[^"<>\\\\\\p{Cc}]|\\\\[^<>\\p{Cc}])+"';
+/** A quoted local part that means the same without its quotes. */
+const NEEDLESS_QUOTES =
+  /^"([\w!#$%&'*+\-/=?^`{|}~]+(?:\.[\w!#$%&'*+\-/=?^`{|}~]+)*)"(?=@)/;
+/** Nothing here needs angle brackets to be read as one address. */
+const PLAIN_ADDRESS = new RegExp(`^${ATOM}@${ATOM}$`, 'u');
+/** One addr-spec: no separators, comments or stray quotes around it. */
+const SINGLE_ADDRESS = new RegExp(
+  `^(?:${ATOM}|${QUOTED_LOCAL})@(?:${ATOM}|\\[[\\w.:]+\\])$`,
+  'u',
+);
+/** One address in angle brackets, after an optional name of any quoted parts. */
+const NAMED_ADDRESS =
+  /^((?:[^"<>,:;\\\p{Cc}]|"(?:[^"\\\p{Cc}]|\\[^\p{Cc}])*")*)<([^<>]+)>$/u;
+/** Must match every quoted part that NAMED_ADDRESS accepts, line breaks included. */
+const QUOTED_PART = /"((?:[^"\\]|\\[\s\S])*)"/gu;
 /** Source bytes per encoded word: 45 bytes are 60 base64 characters. */
 const ENCODED_WORD_BYTES = 45;
 
@@ -21,8 +40,8 @@ function quote(value: string): string {
   return `"${value.replace(/[\\"]/g, '\\$&')}"`;
 }
 
-/** Encode text as RFC 2047 words, folded one word per line. */
-function encodeWords(value: string): string {
+/** Encode text as RFC 2047 words, by default folded one word per line. */
+function encodeWords(value: string, separator = '\r\n '): string {
   const words: string[] = [];
   let chunk = '';
   for (const character of value) {
@@ -35,33 +54,73 @@ function encodeWords(value: string): string {
   words.push(chunk);
   return words
     .map((word) => `=?UTF-8?B?${Buffer.from(word).toString('base64')}?=`)
-    .join('\r\n ');
+    .join(separator);
+}
+
+function needsEncoding(text: string): boolean {
+  return NON_ASCII.test(text) || text.includes(ENCODED_WORD_START);
+}
+
+/**
+ * Read the single address in `value`, or return undefined if it is not exactly
+ * one. Besides a bare address this accepts `<address>` and `Name <address>`;
+ * an explicit `name` wins over the one in the address.
+ */
+export function parseSingleAddress(
+  value: EmailAddress,
+): EmailAddress | undefined {
+  let address = value.address.trim();
+  let name = value.name;
+  const named = NAMED_ADDRESS.exec(address);
+  if (named) {
+    address = named[2];
+    name ||= named[1]
+      .trim()
+      .replace(QUOTED_PART, (_, text: string) =>
+        text.replace(/\\([\s\S])/gu, '$1'),
+      );
+  }
+  if (!SINGLE_ADDRESS.test(address) || address.includes(ENCODED_WORD_START)) {
+    return undefined;
+  }
+  address = address.replace(NEEDLESS_QUOTES, '$1');
+  return name ? { name, address } : { address };
 }
 
 /** Format an unstructured header value such as Subject. */
 export function formatHeaderText(value: string): string {
   const text = toHeaderText(value);
-  return NON_ASCII.test(text) ? encodeWords(text) : text;
+  return needsEncoding(text) ? encodeWords(text) : text;
 }
 
 /**
- * Format an address so its name is always one phrase.
- *
- * By default the name is a quoted string, for libraries that parse the result
- * and encode it themselves. With `final` the result is ready for a message
- * header: plain names stay unquoted and non-ASCII names are encoded.
+ * Prepare a subject for Nodemailer, which encodes non-ASCII text itself but
+ * passes text that already looks like encoded words through unchanged.
  */
-export function formatAddress(
-  { address, name }: EmailAddress,
-  options?: { final?: boolean },
-): string {
+export function toMailerText(value: string): string {
+  return value.includes(ENCODED_WORD_START) && !NON_ASCII.test(value)
+    ? encodeWords(toHeaderText(value), ' ')
+    : value;
+}
+
+/** Prepare an address for Nodemailer, which then does not parse it again. */
+export function toMailerAddress({ address, name }: EmailAddress): {
+  name: string;
+  address: string;
+} {
+  return { name: toMailerText(toHeaderText(name ?? '')), address };
+}
+
+/**
+ * Format an address for a message header, so its name is always one phrase:
+ * plain names stay unquoted and names that need it are encoded.
+ */
+export function formatAddress({ address, name }: EmailAddress): string {
   const text = toHeaderText(name ?? '');
-  if (!text) return address;
+  if (!text) return PLAIN_ADDRESS.test(address) ? address : `<${address}>`;
   let phrase = quote(text);
-  if (options?.final) {
-    if (NON_ASCII.test(text)) phrase = encodeWords(text);
-    else if (PLAIN_NAME.test(text)) phrase = text;
-  }
+  if (needsEncoding(text)) phrase = encodeWords(text);
+  else if (PLAIN_NAME.test(text)) phrase = text;
   return `${phrase} <${address}>`;
 }
 

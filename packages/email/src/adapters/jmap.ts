@@ -1336,11 +1336,12 @@ export class JMAPAdapter extends BaseEmailClient {
       bodyStructure: body,
       bodyValues,
     };
-    if (message.from?.address) email.from = this.jmapAddresses([message.from]);
-    if (message.to?.length) email.to = this.jmapAddresses(message.to);
-    if (message.cc?.length) email.cc = this.jmapAddresses(message.cc);
-    if (message.bcc?.length) email.bcc = this.jmapAddresses(message.bcc);
-    if (message.replyTo) email.replyTo = this.jmapAddresses([message.replyTo]);
+    const { from, to, cc, bcc, replyTo } = this.readAddresses(message);
+    if (from) email.from = this.jmapAddresses([from]);
+    if (to.length) email.to = this.jmapAddresses(to);
+    if (cc.length) email.cc = this.jmapAddresses(cc);
+    if (bcc.length) email.bcc = this.jmapAddresses(bcc);
+    if (replyTo) email.replyTo = this.jmapAddresses([replyTo]);
     if (message.inReplyTo)
       email.inReplyTo = [this.stripAngles(message.inReplyTo)];
     if (message.references?.length) {
@@ -1385,6 +1386,7 @@ export class JMAPAdapter extends BaseEmailClient {
     ]) {
       this.validateEmail(a);
     }
+    this.readAddresses(message);
   }
 
   /**
@@ -1858,12 +1860,11 @@ export class JMAPAdapter extends BaseEmailClient {
       }
     } else {
       this.validateMessage(message);
-      from = message.from.address;
-      recipients = [
-        ...message.to,
-        ...(message.cc ?? []),
-        ...(message.bcc ?? []),
-      ].map((a) => a.address);
+      const addresses = this.readAddresses(message);
+      from = addresses.from?.address ?? '';
+      recipients = [...addresses.to, ...addresses.cc, ...addresses.bcc].map(
+        (a) => a.address,
+      );
     }
 
     const identity = this.pickIdentity(
@@ -1898,9 +1899,12 @@ export class JMAPAdapter extends BaseEmailClient {
         );
       }
       const to = options.envelope.to;
-      const rcpt =
-        to === undefined ? recipients : Array.isArray(to) ? to : [to];
-      for (const address of rcpt) this.validateEmail({ address });
+      const rcpt = (
+        to === undefined ? recipients : Array.isArray(to) ? to : [to]
+      ).map((address) => {
+        this.validateEmail({ address });
+        return this.readAddress({ address }).address;
+      });
       envelope = {
         mailFrom: { email: mailFrom },
         rcptTo: rcpt.map((email) => ({ email })),

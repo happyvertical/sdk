@@ -34,6 +34,16 @@ if the server does not offer STARTTLS. Choose `requireTLS: true` when that fallb
 is unacceptable. It does not disable certificate validation or change `secure`.
 Set `debug: false` for messages containing authentication links or other secrets.
 
+## Message addresses
+
+Each `EmailAddress` in `from`, `to`, `cc`, `bcc` and `replyTo` holds exactly one
+address. Sending adapters refuse lists, groups, unbalanced brackets and encoded
+words in `address` with `InvalidMessageError` before anything is sent; pass one
+entry per recipient. `replyTo.address` may also be a `Name <address>` string.
+
+Names and subjects are plain text and are read back literally. Pass the decoded
+text: values that are already RFC 2047 encoded are not decoded for the reader.
+
 ## JMAP and the incremental change feed
 
 The `jmap` adapter speaks JMAP (RFC 8620 core, RFC 8621 mail) and works with any

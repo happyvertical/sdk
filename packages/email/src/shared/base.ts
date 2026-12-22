@@ -4,6 +4,7 @@
 
 import { createLogger, type Logger } from '@happyvertical/logger';
 import { EmailError, InvalidMessageError } from './errors';
+import { parseSingleAddress } from './headers';
 import type {
   AdapterType,
   EmailAddress,
@@ -18,6 +19,15 @@ import type {
   SendOptions,
   SendResult,
 } from './types';
+
+/** The address fields of a message, each entry holding exactly one address. */
+export interface MessageAddresses {
+  from?: EmailAddress;
+  to: EmailAddress[];
+  cc: EmailAddress[];
+  bcc: EmailAddress[];
+  replyTo?: EmailAddress;
+}
 
 /**
  * Base adapter class providing shared functionality
@@ -105,14 +115,49 @@ export abstract class BaseEmailClient implements EmailClient {
       );
     }
 
-    // Basic email format validation
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email.address)) {
+    // Basic email format validation: one @, no whitespace, and a period inside
+    // the domain. A single pattern for all of it backtracks on long input.
+    const domain = /^[^\s@]+@([^\s@]+)$/.exec(email.address)?.[1];
+    if (!domain?.slice(1, -1).includes('.')) {
       throw new InvalidMessageError(
         `Invalid email address: ${email.address}`,
         this.getAdapter(),
       );
     }
+    this.readAddress(email);
+  }
+
+  /** Read one address, refusing a value that is not exactly one. */
+  protected readAddress(email: EmailAddress): EmailAddress {
+    const parsed = parseSingleAddress(email);
+    if (!parsed) {
+      throw new InvalidMessageError(
+        `Invalid email address: ${email.address}`,
+        this.getAdapter(),
+      );
+    }
+    return parsed;
+  }
+
+  /**
+   * Read every address field of a message. Adapters send these values, never
+   * the caller's, so what was checked is what goes out.
+   */
+  protected readAddresses(message: EmailMessage): MessageAddresses {
+    const list = (addresses?: EmailAddress[]) =>
+      (addresses ?? []).map((address) => this.readAddress(address));
+    const { from, replyTo } = message;
+    return {
+      from: from?.address ? this.readAddress(from) : undefined,
+      to: list(message.to),
+      cc: list(message.cc),
+      bcc: list(message.bcc),
+      // An empty reply-to means there is none.
+      replyTo:
+        replyTo?.address || replyTo?.name
+          ? this.readAddress({ ...replyTo, address: replyTo.address ?? '' })
+          : undefined,
+    };
   }
 
   protected validateMessage(message: EmailMessage): void {
@@ -149,6 +194,9 @@ export abstract class BaseEmailClient implements EmailClient {
         this.validateEmail(recipient);
       }
     }
+
+    // Covers reply-to, which may also be a local or named address
+    this.readAddresses(message);
 
     // Validate subject
     if (!message.subject) {

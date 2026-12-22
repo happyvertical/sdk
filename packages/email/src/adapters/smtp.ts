@@ -12,7 +12,7 @@ import {
   SendError,
   TimeoutError,
 } from '../shared/errors';
-import { formatAddress } from '../shared/headers';
+import { toMailerAddress, toMailerText } from '../shared/headers';
 import type {
   AdapterType,
   EmailClientCapabilities,
@@ -90,18 +90,20 @@ export class SMTPAdapter extends BaseEmailClient {
     // Validate message before sending
     this.validateMessage(message);
 
+    const { from, to, cc, bcc, replyTo } = this.readAddresses(message);
+
     try {
       // Build mail options - cast to any due to nodemailer's incomplete type definitions
       // biome-ignore lint/suspicious/noExplicitAny: nodemailer SendMailOptions doesn't include all properties we use
       const mailOptions: any = {
-        from: formatAddress(message.from),
-        to: message.to.map((addr) => formatAddress(addr)),
-        cc: message.cc?.map((addr) => formatAddress(addr)),
-        bcc: message.bcc?.map((addr) => formatAddress(addr)),
-        subject: message.subject,
+        from: from && toMailerAddress(from),
+        to: to.map(toMailerAddress),
+        cc: cc.map(toMailerAddress),
+        bcc: bcc.map(toMailerAddress),
+        subject: toMailerText(message.subject),
         text: message.text,
         html: message.html,
-        replyTo: message.replyTo ? formatAddress(message.replyTo) : undefined,
+        replyTo: replyTo && toMailerAddress(replyTo),
         inReplyTo: message.inReplyTo,
         references: message.references,
         attachments: message.attachments?.map((att) => ({
