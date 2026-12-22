@@ -34,7 +34,7 @@
     "@types/pluralize": "^0.0.33",
     "date-fns": "^4.1.0",
     "pluralize": "^8.0.0",
-    "uuid": "^13.0.0"
+    "uuid": "^13.0.1"
   },
   "devDependencies": {
     "@types/node": "25.0.10",
