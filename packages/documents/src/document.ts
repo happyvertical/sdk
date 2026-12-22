@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { URL } from 'node:url';
@@ -93,8 +94,8 @@ export class Document {
       this._localPath = decodeURIComponent(this.url.pathname);
       this.isRemote = false;
     } else if (this.url.protocol.startsWith('http')) {
-      // Generate cache path from URL pathname
-      // Query parameters (?) and fragments (#) are automatically excluded from url.pathname
+      // Keep the URL pathname as the file name; the query is only part of the
+      // hash below
       let pathname = this.url.pathname;
 
       // Remove trailing slash (directory-style URLs)
@@ -115,10 +116,19 @@ export class Document {
         // Future: Add other common extensions (html, json, etc.)
       }
 
+      // The hash covers everything the server sees, so different URLs never
+      // share a cache entry. makeSlug never emits a dot, which keeps these
+      // directories apart from the `<slug>/...` entries of earlier releases;
+      // those may belong to another URL and must not be reused.
+      const requested = new URL(this.url.href);
+      requested.hash = '';
+      const key = createHash('sha256').update(requested.href).digest('hex');
+      const directory = `${makeSlug(this.url.hostname).slice(0, 100)}.${key}`;
+
       this._localPath = path.join(
         this._cacheDir,
-        makeSlug(this.url.hostname),
-        pathname,
+        directory,
+        pathname || 'index',
       );
       this.isRemote = true;
     }

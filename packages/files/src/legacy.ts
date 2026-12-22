@@ -11,6 +11,7 @@ import * as path from 'node:path';
 import { dirname } from 'node:path';
 import { URL } from 'node:url';
 import { getTempDirectory } from '@happyvertical/utils';
+import { urlCachePath } from './node/url-cache-path';
 
 /**
  * Default temporary directory for caching and intermediate files
@@ -225,6 +226,10 @@ export async function download(url: string, filepath: string): Promise<void> {
  * It downloads a file only if it doesn't already exist locally, implementing
  * a simple caching mechanism to avoid redundant downloads.
  *
+ * The generated path is unique to the URL, including its port and query. A
+ * custom `targetPath` is reused as is when the file exists, so the caller must
+ * choose a different one for each URL.
+ *
  * @param url - URL to download from
  * @param targetPath - Optional custom target path. If null, uses a generated path in temp directory
  * @returns Promise that resolves with the path to the downloaded file (either cached or newly downloaded)
@@ -251,9 +256,7 @@ export const downloadFileWithCache = async (
   const parsedUrl = new URL(url);
 
   console.log(targetPath);
-  const downloadPath =
-    targetPath ||
-    `${TMP_DIR}/downloads/${parsedUrl.hostname}${parsedUrl.pathname}`;
+  const downloadPath = targetPath || urlCachePath(TMP_DIR, parsedUrl);
 
   console.log('downloadPath', downloadPath);
   if (!isFile(downloadPath)) {
