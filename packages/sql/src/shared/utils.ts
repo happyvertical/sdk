@@ -61,17 +61,110 @@ const DATABASE_URL_USERINFO =
   /\b((?:https?|libsql|postgres|postgresql):\/\/)[^\s/@]+@/giu;
 const DATABASE_URL =
   /\b(?:https?|libsql|postgres|postgresql):\/\/[^\s"'`<>()]+/giu;
+// Runs on driver errors, which echo bound values, so it must stay linear. Within
+// a quoted value a backslash is only ever read as an escape. The second form of
+// each quoted value covers text where every remaining quote is escaped: the last
+// one then closes it, so that no part of the value is left visible.
 const CREDENTIAL_ASSIGNMENT =
-  /(?<![\p{L}\p{N}_-])(["']?)([\p{L}\p{N}_.-]+(?: key)?)\1(\s*[:=]\s*)(?:"(?:\\.|[^"])*"|'(?:\\.|[^'])*'|[^\s,;}\]]+)/giu;
+  /(?:(?<![\p{L}\p{N}_.-])|(?<=\.)(?=["']))(["']?)([\p{L}\p{N}_.-]+(?: key)?)\1(\s*[:=]\s*)(?:"(?:\\[\s\S]|[^"\\])*"|"[\s\S]*"|'(?:\\[\s\S]|[^'\\])*'|'[\s\S]*'|[^\s,;}\]]+)/giu;
 const BEARER_CREDENTIAL = /\bbearer\s+[^\s,;]+/giu;
 const SQL_NUMERIC_LITERAL =
   /(?<![\p{L}\p{N}_$])[-+]?(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:e[-+]?\d(?:_?\d)*)?(?![\p{L}\p{N}_$])/giu;
-const POSTGRES_KEY_VALUE =
-  /(\bKey\s*\([^\r\n)]*\)\s*=\s*\()([\s\S]*?)(\)\s*(?:already exists|is duplicated)\b)/giu;
-const POSTGRES_FAILING_ROW =
-  /(\bFailing row contains\s*\()([\s\S]*)(\)(?:\.|$))/giu;
-const CAST_INPUT_VALUE =
-  /(\bwith value\s+)([\s\S]*?)(\s+(?:can't|cannot)\s+be cast\b)/giu;
+const KEY_VALUE_HEAD = /\bKey\s*\(/giu;
+const KEY_VALUE_OPEN = /\)\s*=\s*\(/uy;
+const KEY_VALUE_TAIL = /\)\s*(?:already exists|is duplicated)\b/giu;
+const FAILING_ROW_HEAD = /\bFailing row contains\s*\(/iu;
+const CAST_VALUE_HEAD = /\bwith value\s+/giu;
+const CAST_VALUE_TAIL = /(?<=\s)(?:can't|cannot)\s+be cast\b/giu;
+
+type Span = [start: number, end: number];
+
+function replaceSpans(text: string, spans: readonly Span[]): string {
+  let output = '';
+  let cursor = 0;
+  for (const [start, end] of spans) {
+    output += `${text.slice(cursor, start)}[redacted]`;
+    cursor = end;
+  }
+  return output + text.slice(cursor);
+}
+
+// The three functions below find the text before and after an echoed value
+// separately. One pattern spanning both rescans the rest of the message from
+// every possible start, and the message contains the value itself.
+
+/** `Key (columns)=(VALUE) already exists` or `is duplicated`. */
+function redactKeyValues(text: string): string {
+  const tails = [...text.matchAll(KEY_VALUE_TAIL)];
+  if (tails.length === 0) return text;
+
+  const spans: Span[] = [];
+  let resume = 0;
+  let tail = 0;
+  let columnsEnd = -1;
+  let valueStart = -1;
+  for (const head of text.matchAll(KEY_VALUE_HEAD)) {
+    if (head.index < resume) continue;
+    const columnsStart = head.index + head[0].length;
+    if (columnsEnd < columnsStart) {
+      columnsEnd = columnsStart;
+      while (columnsEnd < text.length && !'\r\n)'.includes(text[columnsEnd])) {
+        columnsEnd++;
+      }
+      // Heads that share a column end share this result too. Matching again for
+      // each of them would rescan the same whitespace every time.
+      KEY_VALUE_OPEN.lastIndex = columnsEnd;
+      const open = KEY_VALUE_OPEN.exec(text);
+      valueStart = open ? columnsEnd + open[0].length : -1;
+    }
+    if (valueStart === -1) continue;
+    const start = valueStart;
+    while (tail < tails.length && tails[tail].index < start) tail++;
+    if (tail === tails.length) break;
+    spans.push([start, tails[tail].index]);
+    resume = tails[tail].index + tails[tail][0].length;
+  }
+  return replaceSpans(text, spans);
+}
+
+/** `Failing row contains (VALUES).`, up to the last closing parenthesis. */
+function redactFailingRow(text: string): string {
+  const head = FAILING_ROW_HEAD.exec(text);
+  if (!head) return text;
+  const start = head.index + head[0].length;
+  const end = text.endsWith(')') ? text.length - 1 : text.lastIndexOf(').');
+  return end < start ? text : replaceSpans(text, [[start, end]]);
+}
+
+/** `with value VALUE can't be cast` or `cannot be cast`. */
+function redactCastValues(text: string): string {
+  const tails = [...text.matchAll(CAST_VALUE_TAIL)];
+  if (tails.length === 0) return text;
+
+  const spans: Span[] = [];
+  let resume = 0;
+  let tail = 0;
+  for (const head of text.matchAll(CAST_VALUE_HEAD)) {
+    if (head.index < resume) continue;
+    const start = head.index + head[0].length;
+    while (tail < tails.length && tails[tail].index < start) tail++;
+    // A tail right after the head means an empty value, but only when no later
+    // tail exists: the text between could be a value that contains this one.
+    const next = tails[tail]?.index === start ? tail + 1 : tail;
+    if (next < tails.length) {
+      let end = tails[next].index;
+      while (end > start && /\s/u.test(text[end - 1])) end--;
+      spans.push([start, end]);
+      tail = next;
+    } else if (next > tail && /\s\s$/u.test(head[0])) {
+      spans.push([start - 1, start - 1]);
+    } else {
+      continue;
+    }
+    resume = tails[tail].index + tails[tail][0].length;
+  }
+  return replaceSpans(text, spans);
+}
 
 function isCredentialKey(key: string): boolean {
   if (DATABASE_USER_KEY.test(key)) return true;
@@ -161,22 +254,8 @@ function redactDatabaseErrorText(
           ? `${quote}${key}${quote}${delimiter}[redacted]`
           : assignment,
     )
-    .replace(BEARER_CREDENTIAL, 'Bearer [redacted]')
-    .replace(
-      POSTGRES_KEY_VALUE,
-      (_match, prefix: string, _value: string, suffix: string) =>
-        `${prefix}[redacted]${suffix}`,
-    )
-    .replace(
-      POSTGRES_FAILING_ROW,
-      (_match, prefix: string, _value: string, suffix: string) =>
-        `${prefix}[redacted]${suffix}`,
-    )
-    .replace(
-      CAST_INPUT_VALUE,
-      (_match, prefix: string, _value: string, suffix: string) =>
-        `${prefix}[redacted]${suffix}`,
-    );
+    .replace(BEARER_CREDENTIAL, 'Bearer [redacted]');
+  redacted = redactCastValues(redactFailingRow(redactKeyValues(redacted)));
 
   for (const secret of [...new Set(knownSecrets)].sort(
     (left, right) => right.length - left.length,
@@ -266,6 +345,27 @@ function collectSensitiveValues(
   }
 }
 
+/**
+ * Bodies of `$tag$...$tag$` strings. The last place each tag occurs is found
+ * first, so that a tag which is never closed does not cost a scan to the end.
+ */
+function collectTaggedLiterals(sql: string, output: Set<string>): void {
+  const lastIndex = new Map<string, number>();
+  for (const match of sql.matchAll(/\$[A-Za-z_][A-Za-z0-9_]*(?=\$)/gu)) {
+    lastIndex.set(match[0], match.index);
+  }
+
+  let resume = 0;
+  for (const match of sql.matchAll(/\$[A-Za-z_][A-Za-z0-9_]*(?=\$)/gu)) {
+    if (match.index < resume) continue;
+    const start = match.index + match[0].length + 1;
+    if ((lastIndex.get(match[0]) ?? -1) < start) continue;
+    const end = sql.indexOf(`${match[0]}$`, start);
+    if (end > start) output.add(sql.slice(start, end));
+    resume = end + match[0].length + 1;
+  }
+}
+
 function collectSqlLiterals(sql: string, output: Set<string>): void {
   // Some drivers include the complete statement in their diagnostics. Treat
   // an exact echo as sensitive even when it contains no parseable literals.
@@ -280,11 +380,7 @@ function collectSqlLiterals(sql: string, output: Set<string>): void {
     if (match[1]) output.add(match[1]);
   }
 
-  for (const match of sql.matchAll(
-    /\$([A-Za-z_][A-Za-z0-9_]*)\$([\s\S]*?)\$\1\$/gu,
-  )) {
-    if (match[2]) output.add(match[2]);
-  }
+  collectTaggedLiterals(sql, output);
 
   for (const match of sql.matchAll(SQL_NUMERIC_LITERAL)) {
     output.add(match[0]);
