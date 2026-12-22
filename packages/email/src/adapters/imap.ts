@@ -281,6 +281,7 @@ export class IMAPAdapter extends BaseEmailClient {
    */
   async selectFolder(name: string): Promise<FolderInfo> {
     this.ensureConnected();
+    this.assertFolderName(name);
 
     try {
       const mailbox = await this.client?.mailboxOpen(name);
@@ -316,6 +317,7 @@ export class IMAPAdapter extends BaseEmailClient {
    */
   async createFolder(name: string): Promise<void> {
     this.ensureConnected();
+    this.assertFolderName(name);
 
     try {
       await this.client?.mailboxCreate(name);
@@ -336,6 +338,7 @@ export class IMAPAdapter extends BaseEmailClient {
    */
   async deleteFolder(name: string): Promise<void> {
     this.ensureConnected();
+    this.assertFolderName(name);
 
     try {
       await this.client?.mailboxDelete(name);
@@ -410,6 +413,7 @@ export class IMAPAdapter extends BaseEmailClient {
    */
   async move(messageId: string | string[], folder: string): Promise<void> {
     this.ensureConnected();
+    this.assertFolderName(folder);
 
     const ids = Array.isArray(messageId) ? messageId : [messageId];
 
@@ -435,6 +439,7 @@ export class IMAPAdapter extends BaseEmailClient {
    */
   async copy(messageId: string | string[], folder: string): Promise<void> {
     this.ensureConnected();
+    this.assertFolderName(folder);
 
     const ids = Array.isArray(messageId) ? messageId : [messageId];
 
@@ -576,6 +581,19 @@ export class IMAPAdapter extends BaseEmailClient {
     if (!this.client || !this.connected) {
       throw new ConnectionError(
         'Not connected to IMAP server. Call connect() first.',
+        'imap',
+      );
+    }
+  }
+
+  /**
+   * Folder names are sent inside one command line
+   */
+  private assertFolderName(name: string): void {
+    if (/\p{Cc}/u.test(name)) {
+      throw new EmailError(
+        'Folder names cannot contain control characters',
+        'INVALID_ARGUMENT',
         'imap',
       );
     }
