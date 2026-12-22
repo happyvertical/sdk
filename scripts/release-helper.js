@@ -7,16 +7,16 @@
  * It can generate changesets from conventional commits and preview what would be released.
  */
 
-import { execSync } from 'child_process';
-import { readFileSync, writeFileSync, existsSync } from 'fs';
+import { execFileSync } from 'child_process';
+import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 
-function execCommand(command, options = {}) {
+function execCommand(command, args, options = {}) {
   try {
-    return execSync(command, { encoding: 'utf8', ...options }).trim();
+    return execFileSync(command, args, { encoding: 'utf8', ...options }).trim();
   } catch (error) {
     if (!options.silent) {
-      console.error(`Error executing: ${command}`);
+      console.error(`Error executing: ${[command, ...args].join(' ')}`);
       console.error(error.message);
     }
     return null;
@@ -24,20 +24,30 @@ function execCommand(command, options = {}) {
 }
 
 function getLastReleaseTag() {
-  return execCommand('git describe --tags --abbrev=0', { silent: true }) || 'HEAD~10';
+  return (
+    execCommand('git', ['describe', '--tags', '--abbrev=0'], {
+      silent: true,
+    }) || 'HEAD~10'
+  );
 }
 
 function getCommitsSinceLastRelease() {
   const lastTag = getLastReleaseTag();
-  const range = lastTag === 'HEAD~10' ? 'HEAD~10..HEAD' : `${lastTag}..HEAD`;
+  const range =
+    lastTag === 'HEAD~10' ? 'HEAD~10..HEAD' : `refs/tags/${lastTag}..HEAD`;
 
   console.log(`📋 Analyzing commits since last release (${lastTag})`);
 
-  const commits = execCommand(`git log --pretty=format:"%H|%s|%an|%ad" --date=short ${range}`);
+  const commits = execCommand('git', [
+    'log',
+    '--pretty=format:%H|%s|%an|%ad',
+    '--date=short',
+    range,
+  ]);
 
   if (!commits) return [];
 
-  return commits.split('\n').map(line => {
+  return commits.split('\n').map((line) => {
     const [hash, message, author, date] = line.split('|');
     return { hash, message, author, date };
   });
@@ -47,14 +57,14 @@ function analyzeCommitsForRelease(commits) {
   let hasBreaking = false;
   let hasFeatures = false;
   let hasFixes = false;
-  let otherCommits = [];
+  const otherCommits = [];
 
   const analysis = {
     breaking: [],
     features: [],
     fixes: [],
     others: [],
-    releaseType: 'patch'
+    releaseType: 'patch',
   };
 
   for (const commit of commits) {
@@ -81,7 +91,9 @@ function analyzeCommitsForRelease(commits) {
       analysis.fixes.push(commit);
     }
     // Other conventional commits
-    else if (/^(docs|style|refactor|perf|test|build|ci|chore|revert)/.test(message)) {
+    else if (
+      /^(docs|style|refactor|perf|test|build|ci|chore|revert)/.test(message)
+    ) {
       analysis.others.push(commit);
     }
   }
@@ -138,9 +150,11 @@ function previewRelease() {
   console.log(`📝 Found ${commits.length} commits since last release:\n`);
 
   // Show all commits
-  commits.forEach(commit => {
+  commits.forEach((commit) => {
     const shortHash = commit.hash.substring(0, 8);
-    console.log(`  ${shortHash} ${commit.message} (${commit.author}, ${commit.date})`);
+    console.log(
+      `  ${shortHash} ${commit.message} (${commit.author}, ${commit.date})`,
+    );
   });
 
   console.log();
@@ -156,7 +170,10 @@ function previewRelease() {
   console.log();
 
   const currentVersion = getCurrentVersion();
-  const nextVersion = calculateNextVersion(currentVersion, analysis.releaseType);
+  const nextVersion = calculateNextVersion(
+    currentVersion,
+    analysis.releaseType,
+  );
 
   console.log('📦 Version Information:');
   console.log(`   Current Version: ${currentVersion}`);
@@ -176,7 +193,11 @@ function testSemanticRelease() {
 
   try {
     // Run semantic-release with dry-run but suppress npm token error
-    execCommand('GITHUB_TOKEN=dummy npx semantic-release --dry-run --no-ci 2>/dev/null || echo "Semantic-release test completed"');
+    execCommand('npx', ['semantic-release', '--dry-run', '--no-ci'], {
+      env: { ...process.env, GITHUB_TOKEN: 'dummy' },
+      stdio: ['pipe', 'pipe', 'ignore'],
+      silent: true,
+    });
     console.log('✅ Semantic-release configuration is valid');
   } catch (error) {
     console.error('❌ Semantic-release test failed');
@@ -188,10 +209,11 @@ function validateConventionalCommits() {
   console.log('✅ Validating conventional commits...');
 
   const lastTag = getLastReleaseTag();
-  const range = lastTag === 'HEAD~10' ? 'HEAD~10..HEAD' : `${lastTag}..HEAD`;
+  const range =
+    lastTag === 'HEAD~10' ? 'HEAD~10..HEAD' : `refs/tags/${lastTag}..HEAD`;
 
   try {
-    execCommand(`node scripts/validate-conventional-commits.js ${range}`);
+    execCommand('node', ['scripts/validate-conventional-commits.js', range]);
   } catch (error) {
     console.error('❌ Conventional commit validation failed');
     process.exit(1);
@@ -220,9 +242,15 @@ function main() {
       console.log('🛠️  Release Helper');
       console.log('');
       console.log('Usage:');
-      console.log('  node scripts/release-helper.js preview   - Preview what would be released');
-      console.log('  node scripts/release-helper.js test      - Test semantic-release configuration');
-      console.log('  node scripts/release-helper.js validate  - Validate conventional commits');
+      console.log(
+        '  node scripts/release-helper.js preview   - Preview what would be released',
+      );
+      console.log(
+        '  node scripts/release-helper.js test      - Test semantic-release configuration',
+      );
+      console.log(
+        '  node scripts/release-helper.js validate  - Validate conventional commits',
+      );
       console.log('  node scripts/release-helper.js full      - Run all steps');
       console.log('');
       console.log('Examples:');

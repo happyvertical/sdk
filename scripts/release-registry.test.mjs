@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { NPMJS_REGISTRY, OWN_REGISTRY, normalizeRegistry, primaryRegistry, registryArgs } from './release-registry.mjs';
 
+test('publishes to the two reviewed registries', () => {
+  assert.equal(OWN_REGISTRY, 'https://npm.happyvertical.com/');
+  assert.equal(NPMJS_REGISTRY, 'https://registry.npmjs.org/');
+});
+
 test('defaults the primary to our own registry', () => {
   assert.equal(primaryRegistry({}), OWN_REGISTRY);
   assert.equal(primaryRegistry({ RELEASE_PRIMARY_REGISTRY: 'https://npm.happyvertical.com' }), OWN_REGISTRY);

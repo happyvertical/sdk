@@ -11,7 +11,7 @@
  * - Other commit types (chore, docs, etc.) → no bump
  */
 
-import { execSync } from 'node:child_process';
+import { execFileSync, type StdioOptions } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,9 +27,9 @@ interface ParsedCommit {
 
 const CONVENTIONAL_COMMIT_REGEX = /^(\w+)(?:\(([^)]+)\))?(!)?:\s*(.+)$/;
 
-function exec(command: string): string {
+function git(args: string[], stdio?: StdioOptions): string {
   try {
-    return execSync(command, { encoding: 'utf-8' }).trim();
+    return execFileSync('git', args, { encoding: 'utf-8', stdio }).trim();
   } catch (_error) {
     return '';
   }
@@ -37,19 +37,25 @@ function exec(command: string): string {
 
 function getCommitsSinceLastRelease(): string[] {
   // Try to get commits since last tag
-  const lastTag = exec('git describe --tags --abbrev=0 2>/dev/null');
+  const lastTag = git(
+    ['describe', '--tags', '--abbrev=0'],
+    ['ignore', 'pipe', 'ignore'],
+  );
 
   let range: string;
   if (lastTag) {
-    range = `${lastTag}..HEAD`;
+    range = `refs/tags/${lastTag}..HEAD`;
   } else {
     // No tags exist, get all commits
     range = 'HEAD';
   }
 
-  const commits = exec(
-    `git log ${range} --pretty=format:"%H|||%s|||%b%x00" --no-merges`,
-  );
+  const commits = git([
+    'log',
+    range,
+    '--pretty=format:%H|||%s|||%b%x00',
+    '--no-merges',
+  ]);
 
   if (!commits) return [];
 

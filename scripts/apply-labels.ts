@@ -5,7 +5,7 @@
  * Creates or updates labels to match the organization standard.
  */
 
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 
 interface LabelDefinition {
   name: string;
@@ -142,25 +142,26 @@ const SDK_AREA_LABELS: LabelDefinition[] = [
   },
 ];
 
-function exec(command: string): string {
-  return execSync(command, { encoding: 'utf-8' }).trim();
+function gh(args: string[]): string {
+  return execFileSync('gh', args, { encoding: 'utf-8' }).trim();
 }
 
 function createOrUpdateLabel(repo: string, label: LabelDefinition): void {
   const { name, color, description } = label;
+  const options = [
+    ...['--repo', repo],
+    ...['--color', color],
+    ...['--description', description],
+  ];
 
   try {
     // Try to update first
-    exec(
-      `gh label edit "${name}" --repo ${repo} --color "${color}" --description "${description}"`,
-    );
+    gh(['label', 'edit', name, ...options]);
     console.log(`✓ Updated label: ${name}`);
   } catch (_error) {
     // If update fails, try to create
     try {
-      exec(
-        `gh label create "${name}" --repo ${repo} --color "${color}" --description "${description}"`,
-      );
+      gh(['label', 'create', name, ...options]);
       console.log(`✓ Created label: ${name}`);
     } catch (_createError) {
       console.error(`✗ Failed to create/update label: ${name}`);
