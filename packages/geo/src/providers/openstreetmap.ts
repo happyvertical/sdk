@@ -485,7 +485,7 @@ export class OpenStreetMapProvider implements GeoProvider {
       // which key the caller intends (e.g. 'cafe' is an amenity; 'bakery'
       // could be either amenity or shop) so we fan out conservatively.
       for (const value of options.types) {
-        const safe = value.replace(/"/g, '\\"');
+        const safe = value.replace(/[\\"]/g, '\\$&');
         for (const key of POI_TAG_KEYS) {
           clauses.push(
             `  node(${around})["${key}"="${safe}"]${keywordFilter};`,
