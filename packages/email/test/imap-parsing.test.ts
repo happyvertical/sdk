@@ -60,6 +60,11 @@ describe('inbound address parsing', () => {
       ],
     ],
     [
+      'quoted name holding an address',
+      '"b@other.test" <a@example.test>',
+      [{ address: 'a@example.test', name: 'b@other.test' }],
+    ],
+    [
       'encoded name',
       '=?utf-8?Q?J=C3=BCrgen?= <a@example.test>',
       [{ address: 'a@example.test', name: 'Jürgen' }],

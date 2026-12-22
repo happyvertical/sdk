@@ -6,6 +6,7 @@ import {
   AuthenticationError,
   ConnectionError,
   EmailError,
+  InvalidMessageError,
 } from '../src/shared/errors.js';
 import type { EmailMessage, SMTPOptions } from '../src/shared/types.js';
 
@@ -180,6 +181,57 @@ describe('SMTP delivery', () => {
     for (let index = 0; index < 3; index += 1) await client.send(message);
     expect(server.deliveries).toHaveLength(3);
     expect(server.connectionCount()).toBe(1);
+  });
+});
+
+describe('SMTP address formatting', () => {
+  it.each([
+    ['plain name', 'Plain Name', 'Plain Name <to@example.test>'],
+    ['comma', 'Doe, John', '"Doe, John" <to@example.test>'],
+    ['quotes', 'Say "hi"', '"Say \\"hi\\"" <to@example.test>'],
+    [
+      'address syntax',
+      'Ops (team); <x@other.test>',
+      '"Ops (team); <x@other.test>" <to@example.test>',
+    ],
+    ['non-ASCII', 'Jürgen', '=?UTF-8?Q?J=C3=BCrgen?= <to@example.test>'],
+    [
+      'line breaks',
+      'a\r\nBcc: x@other.test',
+      '"a Bcc: x@other.test" <to@example.test>',
+    ],
+  ])('keeps one recipient for a display name with %s', async (_label, name, expected) => {
+    const server = await startServer(plaintext);
+    const client = createClient({ port: server.port });
+    await client.send({
+      ...message,
+      to: [{ address: 'to@example.test', name }],
+    });
+    expect(server.deliveries[0].to).toEqual(['to@example.test']);
+    expect(header(server.deliveries[0].raw, 'To')).toBe(expected);
+  });
+
+  it.each([
+    'Team: a@example.test, b@example.test;',
+    'a@example.test, b@example.test',
+    'Name <a@example.test>',
+  ])('refuses %s as a single address', async (address) => {
+    const server = await startServer(plaintext);
+    const client = createClient({ port: server.port });
+    expect(
+      await rejection(client.send({ ...message, to: [{ address }] })),
+    ).toBeInstanceOf(InvalidMessageError);
+    expect(server.connectionCount()).toBe(0);
+  });
+
+  it('encodes internationalized domains', async () => {
+    const server = await startServer(plaintext);
+    const client = createClient({ port: server.port });
+    const result = await client.send({
+      ...message,
+      to: [{ address: 'to@bücher.example' }],
+    });
+    expect(result.accepted).toEqual(['to@xn--bcher-kva.example']);
   });
 });
 
