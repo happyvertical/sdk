@@ -81,7 +81,7 @@
   },
   "devDependencies": {
     "@aws-sdk/client-sqs": "^3.1034.0",
-    "@google-cloud/tasks": "^6.2.1",
+    "@google-cloud/tasks": "^7.0.0",
     "@types/bull": "^4.10.4",
     "@types/node": "25.0.10",
     "bull": "^4.16.5",

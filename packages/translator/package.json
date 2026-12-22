@@ -55,7 +55,7 @@
   "author": "willgriffin@gmail.com",
   "license": "ISC",
   "dependencies": {
-    "@google-cloud/translate": "^9.3.0",
+    "@google-cloud/translate": "^10.0.1",
     "@happyvertical/cache": "workspace:*",
     "@happyvertical/utils": "workspace:*",
     "deepl-node": "^1.28.1"
