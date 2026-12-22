@@ -10,6 +10,7 @@ import { createHmac } from 'node:crypto';
 import { BaseMessageClient } from '../shared/base.js';
 import {
   AuthenticationError,
+  InvalidMessageError,
   MessageNotFoundError,
   RateLimitError,
   SendError,
@@ -25,6 +26,16 @@ import type {
 } from '../shared/types.js';
 
 const X_API_URL = 'https://api.twitter.com/2';
+
+/**
+ * X post ids are 64-bit numbers in decimal. Anything else would change the
+ * request it is placed in.
+ */
+function assertPostId(id: string): void {
+  if (!/^\d{1,19}$/.test(id)) {
+    throw new InvalidMessageError('X post id must be numeric', 'twitter');
+  }
+}
 
 export class TwitterAdapter extends BaseMessageClient {
   private apiKey: string;
@@ -49,6 +60,7 @@ export class TwitterAdapter extends BaseMessageClient {
     };
 
     if (options?.replyTo) {
+      assertPostId(options.replyTo);
       body.reply = { in_reply_to_tweet_id: options.replyTo };
     }
 
@@ -124,6 +136,7 @@ export class TwitterAdapter extends BaseMessageClient {
   }
 
   async getMessage(messageId: string): Promise<Message> {
+    assertPostId(messageId);
     const url = `${X_API_URL}/tweets/${messageId}?tweet.fields=created_at,conversation_id,in_reply_to_user_id,author_id`;
     const response = await this.makeRequest('GET', url);
 
@@ -148,6 +161,7 @@ export class TwitterAdapter extends BaseMessageClient {
   }
 
   async getThread(threadId: string): Promise<Message[]> {
+    assertPostId(threadId);
     // Twitter threads are tracked via conversation_id
     const params = new URLSearchParams();
     params.set('query', `conversation_id:${threadId}`);
@@ -221,20 +235,21 @@ export class TwitterAdapter extends BaseMessageClient {
     url: string,
     params: Record<string, string>,
   ): string {
-    const oauthParams: Record<string, string> = {
+    const protocolParams: Record<string, string> = {
       oauth_consumer_key: this.apiKey,
       oauth_nonce: crypto.randomUUID().replace(/-/g, ''),
       oauth_signature_method: 'HMAC-SHA1',
       oauth_timestamp: Math.floor(Date.now() / 1000).toString(),
       oauth_token: this.accessToken,
       oauth_version: '1.0',
-      ...params,
     };
+    const signedParams = { ...params, ...protocolParams };
 
-    const sortedParams = Object.keys(oauthParams)
+    const sortedParams = Object.keys(signedParams)
       .sort()
       .map(
-        (k) => `${this.percentEncode(k)}=${this.percentEncode(oauthParams[k])}`,
+        (k) =>
+          `${this.percentEncode(k)}=${this.percentEncode(signedParams[k])}`,
       )
       .join('&');
 
@@ -250,14 +265,13 @@ export class TwitterAdapter extends BaseMessageClient {
       .digest('base64');
 
     const authParams: Record<string, string> = {
-      ...oauthParams,
+      ...protocolParams,
       oauth_signature: signature,
     };
 
     return (
       'OAuth ' +
       Object.keys(authParams)
-        .filter((k) => k.startsWith('oauth_'))
         .sort()
         .map(
           (k) =>

@@ -200,8 +200,11 @@ describe('social package', () => {
       await adapter.authenticate();
 
       const authorization = String(
-        (fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>)
-          .Authorization,
+        (
+          fetchMock.mock.calls[0]?.[1]?.headers as
+            | Record<string, string>
+            | undefined
+        )?.Authorization,
       );
 
       expect(fetchMock.mock.calls[0]?.[0]).toBe(
@@ -354,7 +357,7 @@ describe('social package', () => {
         accessToken: 'oauth2-token',
       });
 
-      await expect(adapter.getPost('tweet-1')).resolves.toMatchObject({
+      await expect(adapter.getPost('1')).resolves.toMatchObject({
         type: 'video',
       });
     });
