@@ -242,7 +242,7 @@ export class GoogleDriveProvider extends BaseFilesystemProvider {
 
     for (const segment of segments) {
       const drive = await this.getDrive();
-      const q = `'${parentId}' in parents and name = '${segment.replace(/'/g, "\\'")}' and trashed = false`;
+      const q = `'${parentId}' in parents and name = '${segment.replace(/[\\']/g, '\\$&')}' and trashed = false`;
       const res = await this.wrapApiCall(
         () =>
           drive.files.list({

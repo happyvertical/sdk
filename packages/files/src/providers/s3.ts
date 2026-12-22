@@ -12,6 +12,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { BaseFilesystemProvider } from '../shared/base';
 import { enforceMaxBytes, validateMaxBytes } from '../shared/limits';
+import { trimSlashes, trimTrailingSlashes } from '../shared/slashes';
 import {
   ConditionalWriteConflictError,
   ConditionalWriteUnsupportedError,
@@ -85,8 +86,8 @@ export class S3FilesystemProvider extends BaseFilesystemProvider {
   ): string {
     const normalized =
       path === '.' || path === '/'
-        ? this.basePath.replace(/^\/+|\/+$/g, '')
-        : this.normalizePath(path).replace(/^\/+|\/+$/g, '');
+        ? trimSlashes(this.basePath)
+        : trimSlashes(this.normalizePath(path));
 
     if (!normalized) {
       return '';
@@ -96,7 +97,7 @@ export class S3FilesystemProvider extends BaseFilesystemProvider {
       options.preserveTrailingSlash &&
       path !== '.' &&
       path !== '/' &&
-      /\/+$/.test(path)
+      path.endsWith('/')
     ) {
       return `${normalized}/`;
     }
@@ -565,7 +566,7 @@ export class S3FilesystemProvider extends BaseFilesystemProvider {
     const prefix = this.normalizeS3Path(path, {
       preserveTrailingSlash: path.endsWith('/'),
     });
-    const prefixWithSlash = prefix ? `${prefix.replace(/\/+$/, '')}/` : '';
+    const prefixWithSlash = prefix ? `${trimTrailingSlashes(prefix)}/` : '';
 
     const items: FileInfo[] = [];
     const seenDirectories = new Set<string>();
@@ -670,7 +671,7 @@ export class S3FilesystemProvider extends BaseFilesystemProvider {
         const listing = await this.client.send(
           new ListObjectsV2Command({
             Bucket: this.bucket,
-            Prefix: `${key.replace(/\/+$/, '')}/`,
+            Prefix: `${trimTrailingSlashes(key)}/`,
             MaxKeys: 1,
           }),
         );

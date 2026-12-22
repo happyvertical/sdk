@@ -118,6 +118,25 @@ async function createTempDir() {
 }
 
 describe('S3FilesystemProvider', () => {
+  it('trims any number of slashes around keys and the base path', async () => {
+    const filesystem = createProvider({ basePath: '//base//' });
+    mockSend.mockResolvedValue({ Contents: [] });
+
+    await filesystem.list('//dir//');
+    expect(getCommandInput()?.Prefix).toBe('base/dir/');
+    await filesystem.list('/');
+    expect(getCommandInput(1)?.Prefix).toBe('base/');
+  });
+
+  it('handles long runs of slashes quickly', async () => {
+    mockSend.mockResolvedValue({ Contents: [] });
+    const path = `a${'/'.repeat(100_000)}b`;
+    const started = performance.now();
+    await createProvider({ basePath: 'base' }).list(path);
+    expect(getCommandInput()?.Prefix).toBe(`base/${path}/`);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   beforeEach(async () => {
     vi.clearAllMocks();
     clientConfigs.length = 0;
