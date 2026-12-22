@@ -69,7 +69,8 @@ export { isCuid };
  * Converts a string to a URL-friendly slug
  *
  * Handles international characters, removes special characters, and replaces
- * spaces with hyphens. Ampersands are converted to "-38-" for uniqueness.
+ * spaces with hyphens. The first ampersand becomes "-38-" and any later ones a
+ * hyphen, so different strings can produce the same slug.
  *
  * @param str - The string to convert to a slug
  * @returns A URL-friendly slug string

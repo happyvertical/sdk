@@ -109,6 +109,63 @@ def hello():
     });
   });
 
+  describe('large and unusual input', () => {
+    it('takes JSON from the first opening to the last closing bracket', () => {
+      expect(extractJSON('a } b {"x":{"y":[1]}} c {')).toEqual({
+        x: { y: [1] },
+      });
+      expect(extractJSON('see [1,[2]] ok')).toEqual([1, [2]]);
+      expect(() => extractJSON('} nothing {')).toThrow(SyntaxError);
+    });
+
+    it('keeps blocks apart from empty and unclosed ones', () => {
+      const text = '```js\nconst a = 1;\n```\n```\n\n```\n```ts\nopen';
+      expect(extractAllCodeBlocks(text)).toEqual(['const a = 1;']);
+      expect(extractAllCodeBlocks('```\n \n\n\n```')).toEqual(['']);
+      expect(extractAllCodeBlocks('```\n\n```')).toEqual([]);
+      expect(extractCodeBlock('```\nopen `inline`', 'ts')).toBe('open');
+    });
+
+    it('skips calls when looking for a function definition', () => {
+      const code = 'function foo(; function foo(a) { return (a); } foo(1);';
+      expect(extractFunctionDefinition(code, 'foo')).toBe(
+        'function foo(; function foo(a) { return (a); }',
+      );
+      expect(extractFunctionDefinition('const foo = (a) => a + 1; b', 'foo')) //
+        .toBe('const foo = (a) => a + 1;');
+    });
+
+    const size = 400_000;
+    const repeat = (part: string) => part.repeat(Math.ceil(size / part.length));
+    it.each([
+      ['opening braces', () => extractJSON(repeat('{'))],
+      ['opening brackets', () => extractJSON(repeat('['))],
+      ['unclosed fences', () => extractJSON(repeat('```json\nx'))],
+      [
+        'a fence before blank lines',
+        () => extractJSON(`\`\`\`json${repeat('\n')}`),
+      ],
+      ['unclosed blocks', () => extractAllCodeBlocks(repeat('```\nx'))],
+      [
+        'unclosed parameter lists',
+        () => extractFunctionDefinition(repeat('function foo('), 'foo'),
+      ],
+      [
+        'one late closing parenthesis',
+        () => extractFunctionDefinition(`${repeat('const foo = (')})`, 'foo'),
+      ],
+    ])('handles %s quickly', (_name, run) => {
+      const started = performance.now();
+      try {
+        run();
+      } catch (error) {
+        expect(error).toBeInstanceOf(SyntaxError);
+      }
+      // Quadratic matching takes several seconds on some of these
+      expect(performance.now() - started).toBeLessThan(1000);
+    });
+  });
+
   describe('extractAllCodeBlocks', () => {
     it('should extract multiple code blocks', () => {
       const text = `
