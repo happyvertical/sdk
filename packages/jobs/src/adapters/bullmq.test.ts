@@ -9,11 +9,11 @@ interface BullMQPackageManifest {
 const require = createRequire(import.meta.url);
 
 describe('BullMQJobStore compatibility', () => {
-  it('loads BullMQ 5.80.4 without opening a Redis connection', async () => {
+  it('loads the locked BullMQ 6 release without opening a Redis connection', async () => {
     const manifest = require('bullmq/package.json') as BullMQPackageManifest;
     const store = new BullMQJobStore();
 
-    expect(manifest.version).toBe('5.80.4');
+    expect(manifest.version).toMatch(/^6\./);
     await expect(store.initialize()).resolves.toBeUndefined();
     await expect(store.close()).resolves.toBeUndefined();
   });
