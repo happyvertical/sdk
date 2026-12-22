@@ -526,7 +526,7 @@ jobs:
           node-version: '24.22.1'
           github-packages-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install documentation dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
         working-directory: docs
         env:
           NODE_OPTIONS: --max_old_space_size=8192

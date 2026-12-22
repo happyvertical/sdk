@@ -616,7 +616,7 @@ jobs:
 
       - name: Install documentation dependencies
         if: github.event_name == 'merge_group' || steps.changed-files.outputs.any_changed == 'true'
-        run: npm ci
+        run: npm ci --ignore-scripts
         working-directory: docs
         env:
           NODE_OPTIONS: '--max-old-space-size=8192'
