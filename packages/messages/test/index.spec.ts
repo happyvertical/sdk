@@ -110,10 +110,12 @@ describe('getMessageClient', () => {
     expect(client.getAdapter()).toBe('email');
   });
 
-  it('rejects SMS as an unsupported adapter', async () => {
+  it('rejects an unsupported adapter type', async () => {
     await expect(
-      getMessageClient({ type: 'sms' } as unknown as GetMessageClientOptions),
-    ).rejects.toThrow('Unknown message client type: sms');
+      getMessageClient({
+        type: 'unknown',
+      } as unknown as GetMessageClientOptions),
+    ).rejects.toThrow('Unknown message client type: unknown');
   });
 });
 

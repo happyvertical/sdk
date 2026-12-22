@@ -47,6 +47,8 @@ for (const [query, importPath, symbol, member] of [
   ['send an email', '@happyvertical/email', 'getEmailClient', 'send'],
   ['S3 storage', '@happyvertical/files', 'getFilesystem', 'read'],
   ['send a slack message', '@happyvertical/messages', 'getMessageClient', 'send'],
+  ['send SMS', '@happyvertical/messages', 'getMessageClient', 'send'],
+  ['does @happyvertical/messages send sms?', '@happyvertical/messages', 'getMessageClient', 'send'],
   ['create a stripe checkout', '@happyvertical/payments/stripe', 'StripeAdapter', 'createPaymentOption'],
 ]) {
   const result = lookupCapabilities(query);
@@ -59,8 +61,6 @@ for (const [query, importPath, symbol, member] of [
 }
 assert.equal(lookupCapabilities('does @happyvertical/spreadsheets read legacy xls?').status, 'absent');
 assert.equal(lookupCapabilities('read legacy xls').diagnostic, 'partial-coverage');
-assert.equal(lookupCapabilities('send SMS').status, 'unknown');
-assert.equal(lookupCapabilities('does @happyvertical/messages send sms?').status, 'absent');
 assert.equal(readCapabilityCatalog(new URL('./missing.json', import.meta.url)).diagnostic, 'missing');
 `);
   run(process.execPath, ['lookup.mjs']);

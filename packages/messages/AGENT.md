@@ -2,7 +2,7 @@
 
 <!-- BEGIN AGENT:GENERATED -->
 ## Purpose
-Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email)
+Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email, SMS)
 
 ## Package Map
 - Package: `@happyvertical/messages`
@@ -26,7 +26,7 @@ pnpm --filter @happyvertical/messages clean
 - If failures span multiple packages or Turborepo ordering looks wrong, run `pnpm build` and `pnpm typecheck` from the repo root before retrying package-scoped commands.
 
 ## Ecosystem Relationships
-- Provides: Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email)
+- Provides: Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email, SMS)
 - Implements: none
 - Requires: @happyvertical/email, @happyvertical/logger, @happyvertical/utils, @slack/web-api
 - Stability: stable (Primary package surface is described as implemented and production-oriented.)

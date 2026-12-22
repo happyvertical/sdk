@@ -5,9 +5,9 @@
     "index": 20,
     "count": 35
   },
-  "description": "Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email)",
+  "description": "Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email, SMS)",
   "provides": [
-    "Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email)"
+    "Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email, SMS)"
   ],
   "implements": [],
   "requires": {

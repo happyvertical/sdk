@@ -1,7 +1,7 @@
 /**
  * Core types for @happyvertical/messages package
  *
- * Unified, protocol-agnostic messaging types for Slack, Twitter, and Email.
+ * Unified, protocol-agnostic messaging types for Slack, Twitter, Email, and SMS.
  * No database dependencies — use @happyvertical/smrt-messages for persistence.
  */
 
@@ -69,6 +69,8 @@ export interface SendOptions {
   headers?: Record<string, string>;
   /** Priority level */
   priority?: 'high' | 'normal' | 'low';
+  /** Caller-supplied replay key for adapters that support outbound idempotency. */
+  idempotencyKey?: string;
 }
 
 export interface FetchOptions {
@@ -122,7 +124,35 @@ export interface MessageClientCapabilities {
   richText: boolean;
 }
 
-export type MessageAdapterType = 'email' | 'slack' | 'twitter';
+export type MessageAdapterType = 'email' | 'slack' | 'twitter' | 'sms';
+
+export type SmsDeliveryStatus =
+  | 'queued'
+  | 'sent'
+  | 'delivered'
+  | 'failed'
+  | 'unconfirmed'
+  | 'unknown';
+
+export interface SmsSendResult extends SendResult {
+  /** Provider acceptance, independent of delivery to the recipient. */
+  success: true;
+  messageId: string;
+  deliveryStatus: SmsDeliveryStatus;
+}
+
+export interface SmsMessage extends Message {
+  id: string;
+  deliveryStatus: SmsDeliveryStatus;
+  /** Provider codes without provider error text or payloads. */
+  deliveryErrorCodes: string[];
+}
+
+export interface SmsMessageClient extends MessageClient {
+  send(message: Message, options?: SendOptions): Promise<SmsSendResult>;
+  getMessage(messageId: string): Promise<SmsMessage>;
+  getAdapter(): 'sms';
+}
 
 // ============================================================================
 // Adapter Configuration (Discriminated Union)
@@ -154,10 +184,23 @@ export interface EmailBridgeOptions {
   logger?: Logger;
 }
 
+export interface TelnyxOptions extends MessageClientConfig {
+  type: 'sms';
+  provider: 'telnyx';
+  apiKey: string;
+  /** Telnyx SMS-enabled sender number in E.164 format. */
+  from: string;
+  /** HTTP transport override for deterministic tests or host instrumentation. */
+  fetch?: typeof fetch;
+}
+
+export type SmsOptions = TelnyxOptions;
+
 export type GetMessageClientOptions =
   | SlackOptions
   | TwitterOptions
-  | EmailBridgeOptions;
+  | EmailBridgeOptions
+  | SmsOptions;
 
 // ============================================================================
 // Base Configuration

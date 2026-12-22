@@ -10,14 +10,17 @@
       "member": "send",
       "memberAccess": "awaited-factory-result",
       "example": { "id": "slack-message-adapter", "path": "test/index.spec.ts" }
-    }
-  ],
-  "verifiedAbsences": [
+    },
     {
       "id": "message.send-sms",
-      "aliases": ["does @happyvertical/messages send sms", "@happyvertical/messages send sms"],
-      "reason": "The getMessageClient factory supports Slack, Twitter and Email.",
-      "evidencePath": "test/index.spec.ts"
+      "title": "Send an SMS with Telnyx",
+      "aliases": ["send sms", "send an sms", "does @happyvertical/messages send sms", "@happyvertical/messages send sms"],
+      "effects": ["external-write"],
+      "exportKey": ".",
+      "symbol": "getMessageClient",
+      "member": "send",
+      "memberAccess": "awaited-factory-result",
+      "example": { "id": "telnyx-sms-message-adapter", "path": "test/telnyx.test.ts" }
     }
   ]
 }

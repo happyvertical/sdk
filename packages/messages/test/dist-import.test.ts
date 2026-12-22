@@ -23,9 +23,21 @@ describe('dist/index.js ESM import', () => {
         [
           '--input-type=module',
           '-e',
-          `await import(${JSON.stringify(distEntry)})`,
+          `
+            const { getMessageClient, TelnyxAdapter } = await import('@happyvertical/messages');
+            const client = await getMessageClient({
+              type: 'sms',
+              provider: 'telnyx',
+              apiKey: 'stub-only',
+              from: '+12025550101',
+              fetch: () => { throw new Error('Unexpected HTTP call'); },
+            });
+            if (!(client instanceof TelnyxAdapter) || client.getAdapter() !== 'sms') {
+              throw new Error('Expected public Telnyx SMS registration');
+            }
+          `,
         ],
-        { stdio: 'pipe' },
+        { cwd: packageRoot, stdio: 'pipe' },
       );
     },
   );

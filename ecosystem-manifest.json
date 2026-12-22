@@ -1026,7 +1026,7 @@
         "index": 20,
         "count": 35
       },
-      "description": "Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email)",
+      "description": "Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email, SMS)",
       "commands": {
         "build": "pnpm --filter @happyvertical/messages build",
         "test": "pnpm --filter @happyvertical/messages test",
@@ -1039,7 +1039,7 @@
         "If failures span multiple packages or Turborepo ordering looks wrong, run `pnpm build` and `pnpm typecheck` from the repo root before retrying package-scoped commands."
       ],
       "provides": [
-        "Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email)"
+        "Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email, SMS)"
       ],
       "implements": [],
       "requires": {
@@ -1084,17 +1084,27 @@
               "id": "slack-message-adapter",
               "path": "test/index.spec.ts"
             }
-          }
-        ],
-        "verifiedAbsences": [
+          },
           {
             "id": "message.send-sms",
+            "title": "Send an SMS with Telnyx",
             "aliases": [
+              "send sms",
+              "send an sms",
               "does @happyvertical/messages send sms",
               "@happyvertical/messages send sms"
             ],
-            "reason": "The getMessageClient factory supports Slack, Twitter and Email.",
-            "evidencePath": "test/index.spec.ts"
+            "effects": [
+              "external-write"
+            ],
+            "exportKey": ".",
+            "symbol": "getMessageClient",
+            "member": "send",
+            "memberAccess": "awaited-factory-result",
+            "example": {
+              "id": "telnyx-sms-message-adapter",
+              "path": "test/telnyx.test.ts"
+            }
           }
         ]
       }
@@ -2138,7 +2148,7 @@
     {
       "type": "provides",
       "from": "@happyvertical/messages",
-      "to": "Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email)"
+      "to": "Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email, SMS)"
     },
     {
       "type": "provides",
