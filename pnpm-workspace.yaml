@@ -5,6 +5,14 @@ packages:
 overrides:
   '@types/node': 24.12.2
   rollup: 4.60.2
+  # Security floors for transitives whose parents pin an unpatched range.
+  # Overrides do not reach consumers of the published packages.
+  # dependency-cruiser and api-extractor (via vite-plugin-dts) pin 7.7.x.
+  semver@~7.7.4: 7.8.6
+  # vite-plugin-dts 4 pins @vue/language-core 2.2.0, which wants minimatch 9.
+  '@vue/language-core@2>minimatch': 11.0.21
+  # bull 4 is unmaintained and wants uuid 8; it only calls uuid.v4().
+  bull@4>uuid: 11.1.1
   '@happyvertical/ai': 'workspace:*'
   '@happyvertical/cache': 'workspace:*'
   '@happyvertical/files': 'workspace:*'
