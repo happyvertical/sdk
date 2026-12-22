@@ -154,8 +154,8 @@ export class SMTPAdapter extends BaseEmailClient {
    */
   private formatEmailAddress(addr: { address: string; name?: string }): string {
     if (addr.name) {
-      // Escape quotes in name
-      const name = addr.name.replace(/"/g, '\\"');
+      // Escape backslashes and quotes so the name stays one quoted string
+      const name = addr.name.replace(/[\\"]/g, '\\$&');
       return `"${name}" <${addr.address}>`;
     }
     return addr.address;

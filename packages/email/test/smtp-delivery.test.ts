@@ -189,6 +189,13 @@ describe('SMTP address formatting', () => {
     ['plain name', 'Plain Name', 'Plain Name <to@example.test>'],
     ['comma', 'Doe, John', '"Doe, John" <to@example.test>'],
     ['quotes', 'Say "hi"', '"Say \\"hi\\"" <to@example.test>'],
+    ['a backslash', 'back\\slash', '"back\\\\slash" <to@example.test>'],
+    ['a trailing backslash', 'ends\\', '"ends\\\\" <to@example.test>'],
+    [
+      'escaped quotes',
+      'x\\", <y@other.test>, "z',
+      '"x\\\\\\", <y@other.test>, \\"z" <to@example.test>',
+    ],
     [
       'address syntax',
       'Ops (team); <x@other.test>',
