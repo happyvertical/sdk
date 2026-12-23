@@ -7,11 +7,11 @@ settings:
 catalogs:
   default:
     '@happyvertical/ocr':
-      specifier: ^0.61.1
-      version: 0.61.1
+      specifier: ^0.62.2
+      version: 0.62.2
     '@happyvertical/pdf':
-      specifier: ^0.67.3
-      version: 0.67.3
+      specifier: ^0.67.4
+      version: 0.67.4
     '@happyvertical/spider':
       specifier: ^1.1.14
       version: 1.1.14
@@ -310,10 +310,10 @@ importers:
         version: link:../files
       '@happyvertical/ocr':
         specifier: 'catalog:'
-        version: 0.61.1(@types/node@24.12.2)
+        version: 0.62.2(@types/node@24.12.2)
       '@happyvertical/pdf':
         specifier: 'catalog:'
-        version: 0.67.3(@types/node@24.12.2)
+        version: 0.67.4(@types/node@24.12.2)
       '@happyvertical/spider':
         specifier: 'catalog:'
         version: 1.1.14(@types/node@24.12.2)(supports-color@8.1.1)
@@ -1982,12 +1982,12 @@ packages:
   '@hapi/topo@5.1.0':
     resolution: {integrity: sha512-foQZKJig7Ob0BMAYBfcJk8d77QtOe7Wo4ox7ff1lQYoNNAb6jwcY1ncdoy2e9wQZzvNy7ODZCYJkK8kzmcAnAg==}
 
-  '@happyvertical/ocr@0.61.1':
-    resolution: {integrity: sha512-MO5j/m5lec3Sj6PEkIqBWfyNUu0rX8tF8t+TDV0EQVtVrZnrWNJE5Xz02civa+4ZN1W5UXlTsysd7nOfn5Kr+Q==}
+  '@happyvertical/ocr@0.62.2':
+    resolution: {integrity: sha512-6rUP0vCOEn9cAr7otgrRSR7ifnZj78c2Xwu8++DBt0QGEAnO2rMWZUa0pJEw4qQdcy1mf1yu6gRlMxgfIhrQlQ==}
     engines: {node: '>=24', pnpm: '>=11.13.0'}
 
-  '@happyvertical/pdf@0.67.3':
-    resolution: {integrity: sha512-/fs/uWLub5pHHNLOboUUOuHjgESyC6JrJaY6D0JivfAT77SZd0I8h3SGMC4LpE+UhT/T8gde6Hvq3xFhRoPzGw==}
+  '@happyvertical/pdf@0.67.4':
+    resolution: {integrity: sha512-GZ6XCMV2cJfzt9Py0B6LhnVOMPyELbQtrqj24tRItMt4sW6Y6alD1Cy/Vj9SkcajE4QpKnUqZqRM3kSxbGK2/A==}
     engines: {node: '>=24', pnpm: '>=11.13.0'}
 
   '@happyvertical/spider@1.1.14':
@@ -6770,9 +6770,6 @@ packages:
     resolution: {integrity: sha512-kbpaSSGJTWdAY5KPVeMOKXSrPtr8C8C7wodJbcsd51jRnmD+GZu8Y0VoU6Dm5Z4vWr0Ig/1NKuWRKf7j5aaYSg==}
     engines: {node: '>=6'}
 
-  onnxruntime-common@1.27.0:
-    resolution: {integrity: sha512-3KxL5wIVqa8Ex08jxSzncm9CMgw8CjOFyOQ7SxvG9o0cVLlhTNKXyIQuTbtX4tGPJEf73OER2xrjt4HJSBL4ow==}
-
   onnxruntime-common@1.30.0:
     resolution: {integrity: sha512-7fdVWjAID1dVhH/G8qK3APARunV4VkBFoCQAP7qp4Wkab0mrorvmc+sqiT+mKXOzDqdjN5j+/Z9nb4gzNPWcyA==}
 
@@ -8331,13 +8328,13 @@ snapshots:
 
   '@aws-crypto/supports-web-crypto@5.2.0':
     dependencies:
-      tslib: 2.8.1
+      tslib: 2.9.1
 
   '@aws-crypto/util@5.2.0':
     dependencies:
       '@aws-sdk/types': 3.973.8
       '@smithy/util-utf8': 2.3.0
-      tslib: 2.8.1
+      tslib: 2.9.1
 
   '@aws-sdk/client-bedrock-runtime@3.1034.0':
     dependencies:
@@ -9203,11 +9200,11 @@ snapshots:
       '@aws-sdk/types': 3.973.8
       '@smithy/querystring-builder': 4.2.14
       '@smithy/types': 4.14.1
-      tslib: 2.8.1
+      tslib: 2.9.1
 
   '@aws-sdk/util-locate-window@3.965.4':
     dependencies:
-      tslib: 2.8.1
+      tslib: 2.9.1
 
   '@aws-sdk/util-user-agent-browser@3.972.10':
     dependencies:
@@ -10022,13 +10019,14 @@ snapshots:
     dependencies:
       '@hapi/hoek': 9.3.0
 
-  '@happyvertical/ocr@0.61.1(@types/node@24.12.2)':
+  '@happyvertical/ocr@0.62.2(@types/node@24.12.2)':
     dependencies:
       '@gutenye/ocr-common': 1.4.8
       '@gutenye/ocr-models': 1.4.2
       '@happyvertical/ai': link:packages/ai
       '@happyvertical/utils': link:packages/utils
-      onnxruntime-common: 1.27.0
+      bmp-ts: 1.0.9
+      onnxruntime-common: 1.31.1
       onnxruntime-node: 1.31.1
       sharp: 0.35.5(@types/node@24.12.2)
       tesseract.js: 7.0.0
@@ -10036,9 +10034,9 @@ snapshots:
       - '@types/node'
       - encoding
 
-  '@happyvertical/pdf@0.67.3(@types/node@24.12.2)':
+  '@happyvertical/pdf@0.67.4(@types/node@24.12.2)':
     dependencies:
-      '@happyvertical/ocr': 0.61.1(@types/node@24.12.2)
+      '@happyvertical/ocr': 0.62.2(@types/node@24.12.2)
       '@happyvertical/utils': link:packages/utils
       '@napi-rs/canvas': 0.1.100
       marked: 18.0.6
@@ -11829,7 +11827,7 @@ snapshots:
       '@aws-crypto/crc32': 5.2.0
       '@smithy/types': 4.14.1
       '@smithy/util-hex-encoding': 4.2.2
-      tslib: 2.8.1
+      tslib: 2.9.1
 
   '@smithy/eventstream-serde-browser@4.2.14':
     dependencies:
@@ -11852,7 +11850,7 @@ snapshots:
     dependencies:
       '@smithy/eventstream-codec': 4.2.14
       '@smithy/types': 4.14.1
-      tslib: 2.8.1
+      tslib: 2.9.1
 
   '@smithy/fetch-http-handler@5.3.17':
     dependencies:
@@ -11983,7 +11981,7 @@ snapshots:
     dependencies:
       '@smithy/types': 4.14.1
       '@smithy/util-uri-escape': 4.2.2
-      tslib: 2.8.1
+      tslib: 2.9.1
 
   '@smithy/querystring-parser@4.2.14':
     dependencies:
@@ -12070,7 +12068,7 @@ snapshots:
 
   '@smithy/util-config-provider@4.2.2':
     dependencies:
-      tslib: 2.8.1
+      tslib: 2.9.1
 
   '@smithy/util-defaults-mode-browser@4.3.48':
     dependencies:
@@ -12097,7 +12095,7 @@ snapshots:
 
   '@smithy/util-hex-encoding@4.2.2':
     dependencies:
-      tslib: 2.8.1
+      tslib: 2.9.1
 
   '@smithy/util-middleware@4.2.14':
     dependencies:
@@ -12128,7 +12126,7 @@ snapshots:
   '@smithy/util-utf8@2.3.0':
     dependencies:
       '@smithy/util-buffer-from': 2.2.0
-      tslib: 2.8.1
+      tslib: 2.9.1
 
   '@smithy/util-utf8@4.2.2':
     dependencies:
@@ -14890,8 +14888,6 @@ snapshots:
   onetime@5.1.2:
     dependencies:
       mimic-fn: 2.1.0
-
-  onnxruntime-common@1.27.0: {}
 
   onnxruntime-common@1.30.0: {}
 
