@@ -145,6 +145,9 @@ export function createSqliteReopenOptions(
           ...(options.secureFile.root === undefined
             ? {}
             : { root: resolve(options.secureFile.root) }),
+          ...(options.secureFile.appPrivateRoot === undefined
+            ? {}
+            : { appPrivateRoot: options.secureFile.appPrivateRoot }),
         }
       : undefined;
   return () => {

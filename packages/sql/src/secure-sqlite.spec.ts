@@ -14,7 +14,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getDatabase } from './index';
 import {
   createSecureSqliteClient,
@@ -22,8 +22,10 @@ import {
   type SecureSqliteRuntime,
   toPublicRowCount,
 } from './secure-sqlite-client';
+import { getCachedSqliteDatabase } from './shared/sqlite-connection-cache';
+import { createSqliteReopenOptions } from './shared/sqlite-engine';
 import type { DatabaseInterface } from './shared/types';
-import { toSafeSqliteCount } from './sqlite';
+import { getDatabase as getSqliteDatabase, toSafeSqliteCount } from './sqlite';
 
 const tempRoots = new Set<string>();
 const trustedParent = { custody: 'trusted-parent' } as const;
@@ -3895,6 +3897,229 @@ describe('secure SQLite file acquisition', () => {
     ).rejects.toThrow('Unsupported secure SQLite driver');
   });
 });
+
+describe.skipIf(process.platform === 'win32')(
+  'secure SQLite Android app-private custody',
+  () => {
+    const uid = process.getuid?.() ?? -1;
+    /** Another owner: root, or anyone else when the tests run as root. */
+    const foreign = uid === 0 ? 1 : 0;
+    /** Android's layout: `<system>/<app 0700>/smrt/app.db`. */
+    async function androidLayout() {
+      const system = await makeTempRoot();
+      // Group-writable and, per `pathOwnerUid`, owned by another user: what
+      // `/data/data` looks like to an app, and what the ordinary walk refuses.
+      await chmod(system, 0o770);
+      const app = join(system, 'com.example.app');
+      await mkdir(app, { mode: 0o700 });
+      const data = join(app, 'smrt');
+      await mkdir(data, { mode: 0o700 });
+      const seen: string[] = [];
+      const runtime: SecureSqliteRuntime = {
+        platform: 'android',
+        nodeVersion: '26.8.1',
+        currentUid: () => uid,
+        pathOwnerUid: (path, actual) => {
+          seen.push(path);
+          return path === system ? 1000 : actual;
+        },
+        loadDriver: loadNodeSqliteDriver,
+      };
+      const open = (
+        options: { appPrivateRoot?: string; root?: string },
+        overrides: Partial<SecureSqliteRuntime> = {},
+      ) =>
+        createSecureSqliteClient(
+          join(data, 'app.db'),
+          { custody: 'trusted-parent', ...options },
+          { ...runtime, ...overrides },
+        );
+      return { system, app, data, seen, open };
+    }
+
+    it('starts at the app directory and never inspects the ones above it', async () => {
+      const { system, app, data, seen, open } = await androidLayout();
+      const client = await open({ appPrivateRoot: app });
+      await client.execute('CREATE TABLE t (id INTEGER)');
+      await client.close();
+      expect((await lstat(join(data, 'app.db'))).mode & 0o777).toBe(0o600);
+      expect(seen).toContain(app);
+      expect(seen).not.toContain(system);
+    });
+
+    it('fails closed without the app directory', async () => {
+      const { open } = await androidLayout();
+      await expect(open({})).rejects.toThrow('requires appPrivateRoot');
+      await expect(open({ appPrivateRoot: '' })).rejects.toThrow(
+        'requires appPrivateRoot',
+      );
+    });
+
+    it.each([
+      'darwin',
+      'linux',
+      'win32',
+    ] as const)('refuses the option on %s', async (platform) => {
+      const { app, open } = await androidLayout();
+      await expect(open({ appPrivateRoot: app }, { platform })).rejects.toThrow(
+        'only supported on Android',
+      );
+    });
+
+    it('refuses a database or custody root outside the app directory', async () => {
+      const { system, app, open } = await androidLayout();
+      const other = join(system, 'com.example.other');
+      await mkdir(other, { mode: 0o700 });
+      for (const appPrivateRoot of [other, '/', 'com.example.app', `${app}/`]) {
+        await expect(open({ appPrivateRoot })).rejects.toThrow(
+          'must be beneath the app private directory',
+        );
+      }
+      await expect(open({ appPrivateRoot: app, root: system })).rejects.toThrow(
+        'custody root must be beneath the app private directory',
+      );
+    });
+
+    it('refuses an app directory others can access or that is not ours', async () => {
+      const { app, open } = await androidLayout();
+      const refusal = 'only the current user can access';
+      await chmod(app, 0o710);
+      await expect(open({ appPrivateRoot: app })).rejects.toThrow(refusal);
+      await chmod(app, 0o700);
+      await expect(
+        open(
+          { appPrivateRoot: app },
+          { pathOwnerUid: (path, actual) => (path === app ? foreign : actual) },
+        ),
+      ).rejects.toThrow(refusal);
+    });
+
+    it('refuses an app directory reached through a symlink', async () => {
+      const { system, app, open } = await androidLayout();
+      const alias = join(system, 'alias');
+      await symlink(app, alias);
+      const client = createSecureSqliteClient(
+        join(alias, 'smrt', 'app.db'),
+        { custody: 'trusted-parent', appPrivateRoot: alias },
+        {
+          platform: 'android',
+          nodeVersion: '26.8.1',
+          currentUid: () => uid,
+          loadDriver: loadNodeSqliteDriver,
+        },
+      );
+      await expect(client).rejects.toThrow('only the current user can access');
+      await (await open({ appPrivateRoot: app })).close();
+    });
+
+    it('carries the app directory to another thread in reopenOptions', async () => {
+      const { app, data } = await androidLayout();
+      const reopen = createSqliteReopenOptions(
+        'node-sqlite',
+        { secureFile: { ...secureFile, root: data, appPrivateRoot: app } },
+        join(data, 'app.db'),
+      );
+      expect(reopen().secureFile).toEqual({
+        ...secureFile,
+        root: data,
+        appPrivateRoot: app,
+      });
+    });
+
+    it('checks the option before reusing a cached connection', async () => {
+      const root = await makeTempRoot();
+      const options = {
+        type: 'sqlite' as const,
+        url: join(root, 'cached.db'),
+        dbid: `android-option-${root}`,
+      };
+      const db = await getDatabase({ ...options, secureFile });
+      try {
+        await expect(
+          getDatabase({
+            ...options,
+            secureFile: { ...secureFile, appPrivateRoot: root },
+          }),
+        ).rejects.toThrow('only supported on Android');
+        const platform = vi
+          .spyOn(process, 'platform', 'get')
+          .mockReturnValue('android');
+        try {
+          await expect(getDatabase({ ...options, secureFile })).rejects.toThrow(
+            'requires appPrivateRoot',
+          );
+          await expect(
+            getDatabase({
+              ...options,
+              secureFile: { ...secureFile, appPrivateRoot: root },
+            }),
+          ).rejects.toThrow('different file or custody boundary');
+        } finally {
+          platform.mockRestore();
+        }
+      } finally {
+        await db.close?.();
+      }
+    });
+
+    it('shares a pinned connection only with the same file and boundary', async () => {
+      const root = await makeTempRoot();
+      const open = vi.fn(() =>
+        getDatabase({
+          type: 'sqlite',
+          url: join(root, 'pinned.db'),
+          secureFile,
+          cache: false,
+        }),
+      );
+      const options = { dbid: `android-pinned-${root}` };
+      const pending = getCachedSqliteDatabase('secure', options, open, 'a');
+      // The second request arrives while the first is still opening.
+      await expect(
+        getCachedSqliteDatabase('secure', options, open, 'b'),
+      ).rejects.toThrow('different file or custody boundary');
+      const db = await pending;
+      expect(await getCachedSqliteDatabase('secure', options, open, 'a')).toBe(
+        db,
+      );
+      expect(open).toHaveBeenCalledTimes(1);
+      await db.close?.();
+    });
+
+    it('reopens with the settings it was opened with', async () => {
+      const root = await makeTempRoot();
+      // `root` is inherited: it must be read, not lost in the copy.
+      const inherited = { root };
+      const custody = Object.assign(Object.create(inherited), secureFile);
+      const opening = getSqliteDatabase({
+        type: 'sqlite',
+        url: join(root, 'snapshot.db'),
+        secureFile: custody,
+        cache: false,
+      });
+      inherited.root = '/changed/while/opening';
+      const db = await opening;
+      expect(db.reopenOptions?.().secureFile).toMatchObject({ root });
+      await db.close?.();
+    });
+
+    it('keeps the strict rule for every directory inside the app directory', async () => {
+      const { app, data, open } = await androidLayout();
+      const refusedOwner = {
+        // Even root, which the ordinary walk accepts above the custody root.
+        pathOwnerUid: (path: string, actual: number) =>
+          path === data ? foreign : actual,
+      };
+      await expect(open({ appPrivateRoot: app }, refusedOwner)).rejects.toThrow(
+        'not owned by the current user',
+      );
+      await chmod(data, 0o770);
+      await expect(open({ appPrivateRoot: app })).rejects.toThrow(
+        'group/world writable',
+      );
+    });
+  },
+);
 
 describe('secure SQLite win32 caller-supplied custody', () => {
   function windowsRuntime(
