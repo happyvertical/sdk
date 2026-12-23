@@ -542,6 +542,7 @@ describe('MatomoProvider.runReport', () => {
     [['city']],
     [['region']],
     [['city', 'country']],
+    [['city', 'country,region']],
   ])('rejects %j, which would list one name several times', async (dimensions) => {
     const calls = setFetchMock(() => jsonResponse([]));
     await expect(report(dimensions)).rejects.toBeInstanceOf(NotSupportedError);

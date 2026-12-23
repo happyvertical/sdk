@@ -618,7 +618,9 @@ function reportMethodForDimensions(dimensions: string[]): string {
   }
   // Matomo groups cities within a region and regions within a country. Leaving
   // the wider place out would return the same name in several rows.
-  const places = [...dimensions].sort().join();
+  const places = dimensions.every((name) => name in LOCATION_FIELDS)
+    ? [...dimensions].sort().join()
+    : '';
   if (places === 'country') return 'UserCountry.getCountry';
   if (places === 'country,region') return 'UserCountry.getRegion';
   if (places === 'city,country,region') return 'UserCountry.getCity';
