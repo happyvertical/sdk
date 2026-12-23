@@ -112,7 +112,7 @@ export function resetSqliteFileTracking(): void {
  * later `process.chdir` or a worker with another working directory still
  * reaches the same file. Remote URLs are returned as they are.
  */
-function absoluteSqliteUrl(url: string): string {
+export function absoluteSqliteUrl(url: string): string {
   // A `file://` URL is already absolute, and decoding it would lose escapes.
   const remote = remoteSqliteUrl(url);
   if (remote) return remote;

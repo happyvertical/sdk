@@ -14,7 +14,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getDatabase } from './index';
 import {
   createSecureSqliteClient,
@@ -22,9 +22,10 @@ import {
   type SecureSqliteRuntime,
   toPublicRowCount,
 } from './secure-sqlite-client';
+import { getCachedSqliteDatabase } from './shared/sqlite-connection-cache';
 import { createSqliteReopenOptions } from './shared/sqlite-engine';
 import type { DatabaseInterface } from './shared/types';
-import { toSafeSqliteCount } from './sqlite';
+import { getDatabase as getSqliteDatabase, toSafeSqliteCount } from './sqlite';
 
 const tempRoots = new Set<string>();
 const trustedParent = { custody: 'trusted-parent' } as const;
@@ -3901,6 +3902,8 @@ describe.skipIf(process.platform === 'win32')(
   'secure SQLite Android app-private custody',
   () => {
     const uid = process.getuid?.() ?? -1;
+    /** Another owner: root, or anyone else when the tests run as root. */
+    const foreign = uid === 0 ? 1 : 0;
     /** Android's layout: `<system>/<app 0700>/smrt/app.db`. */
     async function androidLayout() {
       const system = await makeTempRoot();
@@ -3986,7 +3989,7 @@ describe.skipIf(process.platform === 'win32')(
       await expect(
         open(
           { appPrivateRoot: app },
-          { pathOwnerUid: (path, actual) => (path === app ? 0 : actual) },
+          { pathOwnerUid: (path, actual) => (path === app ? foreign : actual) },
         ),
       ).rejects.toThrow(refusal);
     });
@@ -4023,12 +4026,87 @@ describe.skipIf(process.platform === 'win32')(
       });
     });
 
+    it('checks the option before reusing a cached connection', async () => {
+      const root = await makeTempRoot();
+      const options = {
+        type: 'sqlite' as const,
+        url: join(root, 'cached.db'),
+        dbid: `android-option-${root}`,
+      };
+      const db = await getDatabase({ ...options, secureFile });
+      try {
+        await expect(
+          getDatabase({
+            ...options,
+            secureFile: { ...secureFile, appPrivateRoot: root },
+          }),
+        ).rejects.toThrow('only supported on Android');
+        const platform = vi
+          .spyOn(process, 'platform', 'get')
+          .mockReturnValue('android');
+        try {
+          await expect(getDatabase({ ...options, secureFile })).rejects.toThrow(
+            'requires appPrivateRoot',
+          );
+          await expect(
+            getDatabase({
+              ...options,
+              secureFile: { ...secureFile, appPrivateRoot: root },
+            }),
+          ).rejects.toThrow('different file or custody boundary');
+        } finally {
+          platform.mockRestore();
+        }
+      } finally {
+        await db.close?.();
+      }
+    });
+
+    it('shares a pinned connection only with the same file and boundary', async () => {
+      const root = await makeTempRoot();
+      const open = vi.fn(() =>
+        getDatabase({
+          type: 'sqlite',
+          url: join(root, 'pinned.db'),
+          secureFile,
+          cache: false,
+        }),
+      );
+      const options = { dbid: `android-pinned-${root}` };
+      const pending = getCachedSqliteDatabase('secure', options, open, 'a');
+      // The second request arrives while the first is still opening.
+      await expect(
+        getCachedSqliteDatabase('secure', options, open, 'b'),
+      ).rejects.toThrow('different file or custody boundary');
+      const db = await pending;
+      expect(await getCachedSqliteDatabase('secure', options, open, 'a')).toBe(
+        db,
+      );
+      expect(open).toHaveBeenCalledTimes(1);
+      await db.close?.();
+    });
+
+    it('reopens with the settings it was opened with', async () => {
+      const root = await makeTempRoot();
+      const custody = { ...secureFile, root };
+      const opening = getSqliteDatabase({
+        type: 'sqlite',
+        url: join(root, 'snapshot.db'),
+        secureFile: custody,
+        cache: false,
+      });
+      custody.root = '/changed/while/opening';
+      const db = await opening;
+      expect(db.reopenOptions?.().secureFile).toMatchObject({ root });
+      await db.close?.();
+    });
+
     it('keeps the strict rule for every directory inside the app directory', async () => {
       const { app, data, open } = await androidLayout();
       const refusedOwner = {
         // Even root, which the ordinary walk accepts above the custody root.
         pathOwnerUid: (path: string, actual: number) =>
-          path === data ? 0 : actual,
+          path === data ? foreign : actual,
       };
       await expect(open({ appPrivateRoot: app }, refusedOwner)).rejects.toThrow(
         'not owned by the current user',

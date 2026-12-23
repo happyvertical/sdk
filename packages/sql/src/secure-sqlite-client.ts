@@ -1275,6 +1275,31 @@ function createClient(database: NodeSqliteDatabase): SecureSqliteClient {
 }
 
 /**
+ * `appPrivateRoot` is required on Android and refused everywhere else.
+ *
+ * @internal `getDatabase()` also calls this before it looks in its cache.
+ */
+export function requireAppPrivateRoot(
+  options: SecureSqliteCustodyOptions,
+  platform: NodeJS.Platform,
+): void {
+  if (options.appPrivateRoot !== undefined && platform !== 'android') {
+    throw new DatabaseError(
+      `Secure SQLite appPrivateRoot is only supported on Android, not ${platform}`,
+      {},
+    );
+  }
+  if (platform === 'android' && !options.appPrivateRoot) {
+    throw new DatabaseError(
+      'Secure SQLite acquisition on Android requires appPrivateRoot',
+      {
+        hint: "Pass the app's private data directory (Context.getDataDir()) as a canonical absolute path.",
+      },
+    );
+  }
+}
+
+/**
  * Opens a local SQLite file under an explicit trusted-parent custody contract.
  *
  * Static path components and their ownership/mode are checked before the
@@ -1292,20 +1317,7 @@ export async function createSecureSqliteClient(
   validateNodeVersion(runtime);
   const windowsCustody =
     runtime.platform === 'win32' ? options.windowsCustody : undefined;
-  if (options.appPrivateRoot !== undefined && runtime.platform !== 'android') {
-    throw new DatabaseError(
-      `Secure SQLite appPrivateRoot is only supported on Android, not ${runtime.platform}`,
-      {},
-    );
-  }
-  if (runtime.platform === 'android' && !options.appPrivateRoot) {
-    throw new DatabaseError(
-      'Secure SQLite acquisition on Android requires appPrivateRoot',
-      {
-        hint: "Pass the app's private data directory (Context.getDataDir()) as a canonical absolute path.",
-      },
-    );
-  }
+  requireAppPrivateRoot(options, runtime.platform);
   if (
     runtime.platform !== 'darwin' &&
     runtime.platform !== 'linux' &&

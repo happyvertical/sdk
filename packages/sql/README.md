@@ -384,11 +384,14 @@ fails closed. The option is ignored on macOS and Linux.
 On Android the caller supplies `appPrivateRoot`, the app's own data directory:
 
 ```typescript
-secureFile: {
-  driver: 'node:sqlite',
-  custody: 'trusted-parent',
-  appPrivateRoot: '/data/user/0/com.example.app', // Context.getDataDir(), canonical
-}
+// dataDir is Context.getDataDir(). It is often reached through a symlink
+// (/data/user/0 -> /data/data), so resolve it once and build both paths from it.
+const appPrivateRoot = await realpath(dataDir);
+const db = await getDatabase({
+  type: 'sqlite',
+  url: join(appPrivateRoot, 'databases-private', 'app.db'),
+  secureFile: { driver: 'node:sqlite', custody: 'trusted-parent', appPrivateRoot },
+});
 ```
 
 The directories above an app's data directory belong to Android's `system`
@@ -398,7 +401,8 @@ creates it with mode `0700`). Every directory from it down to the database must
 be owned by the current uid with no group/world write permission; note that
 `Context.getFilesDir()` is group-writable, so create a `0700` directory of your
 own. Without the option Android fails closed, and passing it on any other
-platform is refused.
+platform is refused. A `dbid` can be reused only for the same file under the
+same boundary.
 
 The runtime version is checked before `node:sqlite` is imported or the database
 is opened. Secure mode fails closed on older or malformed runtime versions,

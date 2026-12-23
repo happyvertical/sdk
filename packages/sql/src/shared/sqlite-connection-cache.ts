@@ -1,3 +1,4 @@
+import { DatabaseError } from '@happyvertical/utils';
 import { ConnectionCache } from './connection-cache';
 import type { DatabaseInterface, DatabaseOptions } from './types';
 
@@ -9,6 +10,8 @@ type SqliteCacheGroup = {
   failure?: unknown;
   hasFailure: boolean;
 };
+/** What each connection was opened for, when its caller pinned that. */
+const connectionIdentity = new WeakMap<DatabaseInterface, string>();
 const sqliteCacheGroups = new Map<string, SqliteCacheGroup>();
 
 const cacheKey = (dbid: string, path: SqliteAdapterPath) =>
@@ -79,6 +82,8 @@ export async function getCachedSqliteDatabase(
   path: SqliteAdapterPath,
   options: DatabaseOptions,
   create: () => Promise<DatabaseInterface>,
+  /** When given, a cached connection opened for anything else is refused. */
+  identity?: string,
 ): Promise<DatabaseInterface> {
   const { dbid } = options;
   if (dbid && options.clearCache) {
@@ -87,11 +92,12 @@ export async function getCachedSqliteDatabase(
     await awaitSqliteCacheGroup(dbid);
   }
 
-  return sqliteConnectionCache.getOrCreate(
+  const database = await sqliteConnectionCache.getOrCreate(
     dbid ? cacheKey(dbid, path) : undefined,
     { ...options, clearCache: false },
     async () => {
       const db = await create();
+      if (identity !== undefined) connectionIdentity.set(db, identity);
       const originalClose = db.close?.bind(db);
       let closePromise: Promise<void> | undefined;
       db.close = async () => {
@@ -118,4 +124,11 @@ export async function getCachedSqliteDatabase(
     async (db) =>
       path !== 'libsql' || (db.client as { closed?: boolean })?.closed !== true,
   );
+  if (identity !== undefined && connectionIdentity.get(database) !== identity) {
+    throw new DatabaseError(
+      'This dbid already names a secure SQLite connection to a different file or custody boundary',
+      { dbid },
+    );
+  }
+  return database;
 }

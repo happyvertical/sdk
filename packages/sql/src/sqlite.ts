@@ -5,12 +5,14 @@ import {
   executionAsyncResource,
 } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
 import { types as utilTypes } from 'node:util';
 import { DatabaseError } from '@happyvertical/utils';
 import type { Client, InArgs, InStatement, Transaction } from '@libsql/client';
 import { DatabaseSchemaManager } from './schema-manager';
 import {
   createSecureSqliteClient,
+  requireAppPrivateRoot,
   type SecureSqliteWindowsCustody,
 } from './secure-sqlite-client';
 import {
@@ -37,6 +39,7 @@ import { describeWhere } from './shared/raw-key';
 import { redactDatabaseUrl } from './shared/redact-database-url';
 import { getCachedSqliteDatabase } from './shared/sqlite-connection-cache';
 import {
+  absoluteSqliteUrl,
   createSqliteReopenOptions,
   remoteSqliteUrl,
   trackSqliteFile,
@@ -1463,15 +1466,33 @@ export async function getDatabase(
       );
     }
 
-    return getCachedSqliteDatabase('secure', options, () =>
-      createDatabase(options, url, 'node-sqlite', () =>
-        createSecureSqliteClient(url, {
-          custody: secureOptions.custody,
-          root: secureOptions.root,
-          windowsCustody: secureOptions.windowsCustody,
-          appPrivateRoot: secureOptions.appPrivateRoot,
-        }),
-      ),
+    requireAppPrivateRoot(secureOptions, process.platform);
+    // One copy for the checks and for `reopenOptions()`, so a caller changing
+    // its object while the file opens cannot make the two disagree.
+    const secureFile = { ...secureOptions };
+    // On Android a cached connection is only shared for the same file under the
+    // same boundary; a `dbid` alone would skip the checks for the new request.
+    const identity =
+      process.platform === 'android'
+        ? JSON.stringify([
+            absoluteSqliteUrl(url),
+            secureFile.root && resolve(secureFile.root),
+            secureFile.appPrivateRoot,
+          ])
+        : undefined;
+    return getCachedSqliteDatabase(
+      'secure',
+      options,
+      () =>
+        createDatabase({ ...options, secureFile }, url, 'node-sqlite', () =>
+          createSecureSqliteClient(url, {
+            custody: secureFile.custody,
+            root: secureFile.root,
+            windowsCustody: secureFile.windowsCustody,
+            appPrivateRoot: secureFile.appPrivateRoot,
+          }),
+        ),
+      identity,
     );
   }
 
