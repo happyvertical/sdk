@@ -1,5 +1,13 @@
 # @happyvertical/utils
 
+## 0.126.2
+
+### Patch Changes
+
+- ### Features
+
+  - support secure SQLite inside an Android app's private directory (#1675) (sql)
+
 ## 0.126.1
 
 ### Patch Changes
