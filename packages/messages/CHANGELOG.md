@@ -1,5 +1,17 @@
 # @happyvertical/messages
 
+## 0.125.0
+
+### Minor Changes
+
+- 3eb8eb8: Add a Telnyx SMS adapter to `getMessageClient` with E.164 destination validation, caller-supplied replay keys, and outbound delivery status readback by provider message ID.
+
+### Patch Changes
+
+- @happyvertical/email@0.125.0
+- @happyvertical/logger@0.125.0
+- @happyvertical/utils@0.125.0
+
 ## 0.124.6
 
 ### Patch Changes

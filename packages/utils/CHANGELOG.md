@@ -1,5 +1,7 @@
 # @happyvertical/utils
 
+## 0.125.0
+
 ## 0.124.6
 
 ### Patch Changes

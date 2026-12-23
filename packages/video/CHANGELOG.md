@@ -1,5 +1,13 @@
 # @happyvertical/video
 
+## 0.125.0
+
+### Patch Changes
+
+- @happyvertical/images@0.125.0
+- @happyvertical/logger@0.125.0
+- @happyvertical/utils@0.125.0
+
 ## 0.124.6
 
 ### Patch Changes
