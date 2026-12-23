@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
+import { Readable } from 'node:stream';
 import { BaseFilesystemProvider } from '../shared/base';
 import { enforceMaxBytes, validateMaxBytes } from '../shared/limits';
 import {
@@ -696,6 +697,8 @@ export class GoogleDriveProvider extends BaseFilesystemProvider {
     if (options.overwrite === false) {
       throw new ConditionalWriteUnsupportedError(path, 'gdrive');
     }
+    // Creates send metadata plus media as multipart, which the Drive client can
+    // only pipe from a stream; media-only updates accept the Buffer directly.
     const body = Buffer.isBuffer(content) ? content : Buffer.from(content);
     const ext = extname(path).toLowerCase();
     const contentMime = MIME_TYPES[ext] || 'application/octet-stream';
@@ -725,7 +728,7 @@ export class GoogleDriveProvider extends BaseFilesystemProvider {
                 name,
                 parents: [parentId],
               },
-              media: { mimeType: contentMime, body },
+              media: { mimeType: contentMime, body: Readable.from(body) },
               fields: 'id',
             }),
           path,
@@ -745,7 +748,7 @@ export class GoogleDriveProvider extends BaseFilesystemProvider {
                 name,
                 parents: [parentId],
               },
-              media: { mimeType: contentMime, body },
+              media: { mimeType: contentMime, body: Readable.from(body) },
               fields: 'id',
             }),
           path,

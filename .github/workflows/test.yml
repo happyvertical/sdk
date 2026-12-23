@@ -71,7 +71,7 @@ jobs:
         if: inputs.mode == 'full'
         run: |
           pnpm turbo run build typecheck lint test test:optional \
-            --filter='!@happyvertical/docs' --concurrency=2
+            --concurrency=2
           node scripts/build-capability-catalog.mjs
           pnpm run validate-build
         env:
@@ -100,7 +100,7 @@ jobs:
           fi
 
           pnpm turbo run build typecheck lint test test:optional \
-            --filter="$package_filter" --filter='!@happyvertical/docs' \
+            --filter="$package_filter" \
             --concurrency=2
 
       - name: Set validation result

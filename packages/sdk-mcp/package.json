@@ -57,14 +57,14 @@
     "@happyvertical/ai": "workspace:*",
     "@happyvertical/files": "workspace:*",
     "@happyvertical/utils": "workspace:*",
-    "@modelcontextprotocol/sdk": "1.29.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "ignore": "7.0.5",
     "typescript": "5.9.3"
   },
   "devDependencies": {
     "@types/node": "25.0.10",
-    "vite": "8.1.4",
+    "vite": "8.1.7",
     "vite-plugin-dts": "4.5.4",
-    "vitest": "4.1.10"
+    "vitest": "4.1.12"
   }
 }

@@ -22,8 +22,9 @@
  * await store.initialize();
  * ```
  *
- * Note: This adapter requires the `bullmq` package as a peer dependency.
- * Install it with: npm install bullmq
+ * Note: This adapter requires the `bullmq` package as a peer dependency, and
+ * BullMQ 6 needs `ioredis` installed next to it.
+ * Install them with: npm install bullmq ioredis
  */
 
 import { createId } from '@happyvertical/utils';
@@ -111,7 +112,7 @@ export class BullMQJobStore extends BaseJobStore {
       this.bullmqModule = await import('bullmq');
     } catch {
       throw new Error(
-        'BullMQ is required for BullMQJobStore. Install it with: npm install bullmq',
+        'BullMQ is required for BullMQJobStore. Install it with: npm install bullmq ioredis',
       );
     }
 

@@ -614,6 +614,13 @@ jobs:
           node-version: '24.22.1'
           github-packages-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Install documentation dependencies
+        if: github.event_name == 'merge_group' || steps.changed-files.outputs.any_changed == 'true'
+        run: npm ci --ignore-scripts
+        working-directory: docs
+        env:
+          NODE_OPTIONS: '--max-old-space-size=8192'
+
       - name: Build documentation site
         id: build
         if: github.event_name == 'merge_group' || steps.changed-files.outputs.any_changed == 'true'

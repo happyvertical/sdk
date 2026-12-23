@@ -1,11 +1,20 @@
 packages:
   - 'packages/*'
-  - 'docs'
   - 'test-town-gnode'
 
 overrides:
   '@types/node': 24.12.2
   rollup: 4.60.2
+  # Security floors for transitives whose parents pin an unpatched range.
+  # Overrides do not reach consumers of the published packages.
+  # dependency-cruiser and api-extractor (via vite-plugin-dts) pin 7.7.x.
+  semver@~7.7.4: 7.8.6
+  # vite-plugin-dts 4 pins @vue/language-core 2.2.0, which wants minimatch 9.
+  '@vue/language-core@2>minimatch': 11.0.21
+  # bull 4 is unmaintained and wants uuid 8; it only calls uuid.v4().
+  bull@4>uuid: 11.1.1
+  # satori 0.33 pins fflate 0.7.3; it only calls inflateSync.
+  satori>fflate: 0.7.5
   '@happyvertical/ai': 'workspace:*'
   '@happyvertical/cache': 'workspace:*'
   '@happyvertical/files': 'workspace:*'
@@ -27,11 +36,10 @@ allowBuilds:
 # old SDK versions. The catalog + overrides below keep everything aligned.
 catalog:
   '@happyvertical/ocr': ^0.61.1
-  '@happyvertical/pdf': ^0.65.9
-  '@happyvertical/spider': ^1.1
+  '@happyvertical/pdf': ^0.67.3
+  '@happyvertical/spider': ^1.1.14
 
 minimumReleaseAgeExclude:
-  - bullmq@5.80.4
   - '@happyvertical/ocr@0.61.1'
-  - '@happyvertical/pdf@0.65.9'
-  - '@happyvertical/spider@1.1.13'
+  - '@happyvertical/pdf@0.67.3'
+  - '@happyvertical/spider@1.1.14'

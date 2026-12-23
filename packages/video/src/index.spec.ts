@@ -36,8 +36,8 @@ async function createTwoFrameAnimatedWebp(): Promise<Buffer> {
 }
 
 describe('video package', () => {
-  it('runs against Sharp 0.35.3', () => {
-    expect(sharp.versions.sharp).toBe('0.35.3');
+  it('runs against Sharp 0.35.5', () => {
+    expect(sharp.versions.sharp).toBe('0.35.5');
   });
 
   describe('exports', () => {

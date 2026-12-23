@@ -72,6 +72,11 @@ jobs:
             echo "::error::Security vulnerabilities found in dependencies"
             exit 1
           }
+          # docs is not in the pnpm workspace, so pnpm audit does not read it
+          npm audit --prefix docs --package-lock-only || {
+            echo "::error::Security vulnerabilities found in docs dependencies"
+            exit 1
+          }
           echo "✅ No security vulnerabilities detected"
 
       - name: Approve PR with security validation
