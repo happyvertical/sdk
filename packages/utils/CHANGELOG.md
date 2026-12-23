@@ -1,5 +1,13 @@
 # @happyvertical/utils
 
+## 0.126.3
+
+### Patch Changes
+
+- ### Features
+
+  - named Matomo channels, missing metrics and new reports (#1677) (analytics)
+
 ## 0.126.2
 
 ### Patch Changes

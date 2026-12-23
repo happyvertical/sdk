@@ -1,5 +1,7 @@
 # @happyvertical/signatures
 
+## 0.126.3
+
 ## 0.126.2
 
 ## 0.126.1

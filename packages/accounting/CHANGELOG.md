@@ -1,5 +1,12 @@
 # @happyvertical/accounting
 
+## 0.126.3
+
+### Patch Changes
+
+- Updated dependencies
+  - @happyvertical/utils@0.126.3
+
 ## 0.126.2
 
 ### Patch Changes
