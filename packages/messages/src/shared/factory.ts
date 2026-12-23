@@ -7,6 +7,8 @@ import type {
   GetMessageClientOptions,
   MessageClient,
   SlackOptions,
+  SmsMessageClient,
+  SmsOptions,
   TwitterOptions,
 } from './types.js';
 
@@ -30,6 +32,12 @@ export function isEmailBridgeOptions(
   opts: GetMessageClientOptions,
 ): opts is EmailBridgeOptions {
   return opts.type === 'email';
+}
+
+export function isSmsOptions(
+  opts: GetMessageClientOptions,
+): opts is SmsOptions {
+  return opts.type === 'sms';
 }
 
 // ============================================================================
@@ -66,6 +74,12 @@ export function isEmailBridgeOptions(
  * });
  * ```
  */
+export function getMessageClient(
+  options: SmsOptions,
+): Promise<SmsMessageClient>;
+export function getMessageClient(
+  options: GetMessageClientOptions,
+): Promise<MessageClient>;
 export async function getMessageClient(
   options: GetMessageClientOptions,
 ): Promise<MessageClient> {
@@ -82,6 +96,11 @@ export async function getMessageClient(
   if (isEmailBridgeOptions(options)) {
     const { EmailBridgeAdapter } = await import('../adapters/email-bridge.js');
     return new EmailBridgeAdapter(options);
+  }
+
+  if (isSmsOptions(options)) {
+    const { TelnyxAdapter } = await import('../adapters/telnyx.js');
+    return new TelnyxAdapter(options);
   }
 
   throw new Error(

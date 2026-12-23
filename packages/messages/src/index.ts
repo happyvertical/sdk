@@ -2,7 +2,7 @@
  * @happyvertical/messages
  *
  * Unified multi-channel messaging with adapter-based architecture.
- * Supports Slack, Twitter/X, and Email (via @happyvertical/email bridge).
+ * Supports Slack, Twitter/X, Email (via @happyvertical/email bridge), and SMS.
  */
 
 // Re-export from @happyvertical/email for convenience
@@ -16,6 +16,7 @@ export {
 // Adapters (for direct instantiation)
 export { EmailBridgeAdapter } from './adapters/email-bridge.js';
 export { SlackAdapter } from './adapters/slack.js';
+export { TelnyxAdapter } from './adapters/telnyx.js';
 export { TwitterAdapter } from './adapters/twitter.js';
 // Base class (for extension)
 export { BaseMessageClient } from './shared/base.js';
@@ -35,6 +36,7 @@ export {
   getMessageClient,
   isEmailBridgeOptions,
   isSlackOptions,
+  isSmsOptions,
   isTwitterOptions,
 } from './shared/factory.js';
 
@@ -55,5 +57,11 @@ export type {
   SendOptions,
   SendResult,
   SlackOptions,
+  SmsDeliveryStatus,
+  SmsMessage,
+  SmsMessageClient,
+  SmsOptions,
+  SmsSendResult,
+  TelnyxOptions,
   TwitterOptions,
 } from './shared/types.js';

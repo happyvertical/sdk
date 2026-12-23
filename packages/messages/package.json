@@ -1,7 +1,7 @@
 {
   "name": "@happyvertical/messages",
   "version": "0.124.6",
-  "description": "Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email)",
+  "description": "Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email, SMS)",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -49,6 +49,7 @@
     "slack",
     "twitter",
     "email",
+    "sms",
     "unified",
     "adapter"
   ],
