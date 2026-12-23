@@ -203,7 +203,7 @@ describe('MatomoProvider.runReport', () => {
       counts: [
         ['0', '0', '0'],
         ['0', '0', '0'],
-        ['0', '2', '0'],
+        [null, '2', null],
       ],
     },
   ])('preserves daily rows for $name', async ({ response, counts }) => {
@@ -225,7 +225,10 @@ describe('MatomoProvider.runReport', () => {
     expect(result.rows).toEqual(
       Object.keys(response).map((date, index) => ({
         dimensionValues: [{ value: date }],
-        metricValues: counts[index].map((value) => ({ value })),
+        // A null count was not reported; it must not look like a real zero.
+        metricValues: counts[index].map((value) =>
+          value === null ? { value: '0', missing: true } : { value },
+        ),
       })),
     );
   });
@@ -274,7 +277,11 @@ describe('MatomoProvider.runReport', () => {
 
     expect(result.rows[0]).toEqual({
       dimensionValues: [{ value: 'https://example.com/news?source=feed' }],
-      metricValues: [{ value: '0' }, { value: '6' }, { value: '9' }],
+      metricValues: [
+        { value: '0', missing: true },
+        { value: '6' },
+        { value: '9' },
+      ],
     });
   });
 
@@ -335,13 +342,220 @@ describe('MatomoProvider.runReport', () => {
     });
   });
 
+  const report = (dimensions: string[], metrics = ['sessions']) =>
+    buildProvider().runReport('7', {
+      dateRanges: [{ startDate: '30daysAgo', endDate: 'today' }],
+      dimensions: dimensions.map((name) => ({ name })),
+      metrics: metrics.map((name) => ({ name })),
+      limit: 100,
+    });
+  const values = (result: Awaited<ReturnType<typeof report>>) =>
+    result.rows.map((row) => [
+      ...row.dimensionValues.map((cell) => cell.value),
+      ...row.metricValues.map((cell) => (cell.missing ? null : cell.value)),
+    ]);
+
+  it('does not take logged-in user IDs for unique visitors', async () => {
+    setFetchMock(() =>
+      jsonResponse({ '2026-12-20': { nb_visits: 4, nb_users: 5 } }),
+    );
+    const result = await report(['date'], ['activeUsers', 'sessions']);
+    expect(result.rows[0].metricValues).toEqual([
+      { value: '0', missing: true },
+      { value: '4' },
+    ]);
+  });
+
+  it('names referrer types and hides unknown search terms', async () => {
+    setFetchMock(() =>
+      jsonResponse([
+        { label: 'Keyword not defined', referer_type: 2, nb_visits: 5 },
+        { label: 'town council', referer_type: 2, nb_visits: 1 },
+        { label: 'Keyword not defined', referer_type: 3, nb_visits: 1 },
+        { label: 'facebook.com', referer_type: 7, nb_visits: 3 },
+        { label: 'newsletter', referer_type: '6', nb_visits: 2 },
+        { label: 'future', referer_type: 99, nb_visits: 1 },
+      ]),
+    );
+    expect(values(await report(['sessionSource', 'sessionMedium']))).toEqual([
+      ['(not provided)', 'search', '5'],
+      ['town council', 'search', '1'],
+      ['Keyword not defined', 'website', '1'],
+      ['facebook.com', 'social', '3'],
+      ['newsletter', 'campaign', '2'],
+      ['future', '99', '1'],
+    ]);
+  });
+
+  it('reports every visit by channel, direct entries included', async () => {
+    const calls = setFetchMock(() =>
+      jsonResponse([
+        { label: 'Direct Entry', referrer_type: 1, nb_visits: 40 },
+        { label: 'Search Engines', referrer_type: 2, nb_visits: 9 },
+        { label: 'AI Assistants', referrer_type: 8, nb_visits: 1 },
+      ]),
+    );
+    expect(values(await report(['sessionDefaultChannelGroup']))).toEqual([
+      ['direct', '40'],
+      ['search', '9'],
+      ['ai', '1'],
+    ]);
+    expect(calls[0].body.get('method')).toBe('Referrers.getReferrerType');
+    expect(calls[0].body.get('language')).toBe('en');
+  });
+
+  it.each([
+    [
+      'landingPage',
+      'Actions.getEntryPageUrls',
+      'entry_nb_visits',
+      ['6', '5', '50'],
+    ],
+    [
+      'exitPage',
+      'Actions.getExitPageUrls',
+      'exit_nb_visits',
+      ['2', null, null],
+    ],
+  ])('counts the visits of %s, not the page visits', async (dimension, method, column, visits) => {
+    const calls = setFetchMock(() =>
+      jsonResponse([
+        {
+          label: '/news',
+          url: 'https://town.test/news/',
+          nb_visits: 11,
+          nb_uniq_visitors: 10,
+          bounce_rate: '50%',
+          entry_nb_visits: 6,
+          entry_nb_uniq_visitors: 5,
+          exit_nb_visits: 2,
+        },
+      ]),
+    );
+    expect(
+      values(
+        await report([dimension], ['sessions', 'activeUsers', 'bounceRate']),
+      ),
+    ).toEqual([['https://town.test/news/', ...visits]]);
+    expect(Object.fromEntries(calls[0].body)).toMatchObject({
+      method,
+      flat: '1',
+      filter_sort_column: column,
+      filter_sort_order: 'desc',
+    });
+  });
+
+  it('reports device types', async () => {
+    const calls = setFetchMock(() =>
+      jsonResponse([
+        { label: 'Smartphone', nb_visits: 7 },
+        { label: 'unknown', nb_visits: 1 },
+      ]),
+    );
+    expect(values(await report(['deviceCategory']))).toEqual([
+      ['Smartphone', '7'],
+      ['(not set)', '1'],
+    ]);
+    expect(calls[0].body.get('method')).toBe('DevicesDetection.getType');
+  });
+
+  it.each([
+    {
+      dimensions: ['country'],
+      method: 'UserCountry.getCountry',
+      rows: [
+        { label: 'Canada', code: 'ca', nb_visits: 8 },
+        { label: 'Unknown', code: 'xx', nb_visits: 2 },
+      ],
+      expected: [
+        ['Canada', '8'],
+        ['(not set)', '2'],
+      ],
+    },
+    {
+      dimensions: ['region', 'country'],
+      method: 'UserCountry.getRegion',
+      rows: [
+        {
+          label: 'Alberta, Canada',
+          region: 'AB',
+          region_name: 'Alberta',
+          country: 'ca',
+          country_name: 'Canada',
+          nb_visits: 8,
+        },
+        {
+          label: 'Unknown',
+          region: 'xx',
+          region_name: 'Unknown',
+          country: 'ca',
+          country_name: 'Canada',
+          nb_visits: 1,
+        },
+      ],
+      expected: [
+        ['Alberta', 'Canada', '8'],
+        ['(not set)', 'Canada', '1'],
+      ],
+    },
+    {
+      dimensions: ['city', 'region', 'country'],
+      method: 'UserCountry.getCity',
+      rows: [
+        {
+          label: 'Lacombe, Alberta, Canada',
+          city_name: 'Lacombe',
+          region: 'AB',
+          region_name: 'Alberta',
+          country: 'ca',
+          country_name: 'Canada',
+          nb_visits: 3,
+        },
+        {
+          label: 'Unknown',
+          city: 'xx',
+          city_name: 'Unknown',
+          region: 'AB',
+          region_name: 'Alberta',
+          country: 'ca',
+          country_name: 'Canada',
+          nb_visits: 2,
+        },
+      ],
+      expected: [
+        ['Lacombe', 'Alberta', 'Canada', '3'],
+        ['(not set)', 'Alberta', 'Canada', '2'],
+      ],
+    },
+  ])('reports locations through $method', async ({
+    dimensions,
+    method,
+    rows,
+    expected,
+  }) => {
+    const calls = setFetchMock(() => jsonResponse(rows));
+    expect(values(await report(dimensions))).toEqual(expected);
+    expect(calls[0].body.get('method')).toBe(method);
+  });
+
+  it.each([
+    [['city']],
+    [['region']],
+    [['city', 'country']],
+    [['city', 'country,region']],
+  ])('rejects %j, which would list one name several times', async (dimensions) => {
+    const calls = setFetchMock(() => jsonResponse([]));
+    await expect(report(dimensions)).rejects.toBeInstanceOf(NotSupportedError);
+    expect(calls).toHaveLength(0);
+  });
+
   it('rejects unsupported dimension sets instead of calling API.get', async () => {
     const calls = setFetchMock(() => jsonResponse({}));
 
     await expect(
       buildProvider().runReport('7', {
         dateRanges: [{ startDate: '7daysAgo', endDate: 'today' }],
-        dimensions: [{ name: 'country' }],
+        dimensions: [{ name: 'browser' }],
         metrics: [{ name: 'activeUsers' }],
       }),
     ).rejects.toBeInstanceOf(NotSupportedError);

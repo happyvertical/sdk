@@ -7,7 +7,8 @@
  * - The `AnalyticsInterface` property-management surface, by delegating to the
  *   admin (a Matomo "site" maps 1:1 to a GA4-style "property").
  * - Capabilities, tracking-snippet generation, and a focused reporting surface
- *   for Matomo's VisitsSummary, Actions, Referrers, and Live APIs.
+ *   for Matomo's VisitsSummary, Actions, Referrers, DevicesDetection,
+ *   UserCountry, and Live APIs.
  *
  * GA4-specific concepts that don't translate cleanly (data streams, custom
  * dimensions/metrics, key events, server-side tracking) throw
@@ -354,13 +355,20 @@ export class MatomoProvider implements AnalyticsInterface {
     const query = matomoDateQuery(dateRange);
     const dimensionNames = dimensions.map((dimension) => dimension.name);
     const method = reportMethodForDimensions(dimensionNames);
+    const visitsColumn = COLUMNS_BY_METHOD[method]?.sessions;
     const response = await this.reportingTransport.call<unknown>(method, {
       idSite: propertyId,
       period: method === 'VisitsSummary.get' ? 'day' : query.period,
       date: query.date,
       filter_limit: options.limit,
       filter_offset: options.offset,
-      flat: dimensionNames.some(isPageDimension) ? 1 : undefined,
+      // Entry and exit rows also carry page columns; rank by the visits that
+      // started or ended there, so the limit keeps the right rows.
+      filter_sort_column: visitsColumn,
+      filter_sort_order: visitsColumn ? 'desc' : undefined,
+      flat: method.startsWith('Actions.') ? 1 : undefined,
+      // Labels (channels, countries, device types) are translated otherwise.
+      language: 'en',
     });
 
     const sourceRows = normalizeMatomoRows(response);
@@ -368,9 +376,9 @@ export class MatomoProvider implements AnalyticsInterface {
       dimensionValues: dimensions.map((dimension) => ({
         value: dimensionValue(row, dimension.name),
       })),
-      metricValues: metrics.map((metric) => ({
-        value: metricValue(row, metric.name),
-      })),
+      metricValues: metrics.map((metric) =>
+        reportMetric(row, metric.name, method),
+      ),
     }));
 
     return {
@@ -537,6 +545,47 @@ function matomoDateQuery(range: { startDate: string; endDate: string }): {
   return { period: 'range', date: `${range.startDate},${range.endDate}` };
 }
 
+/** Matomo's `Common::REFERRER_TYPE_*` codes. */
+const CHANNEL_BY_REFERRER_TYPE: Record<string, string> = {
+  '1': 'direct',
+  '2': 'search',
+  '3': 'website',
+  '6': 'campaign',
+  '7': 'social',
+  '8': 'ai',
+};
+
+/**
+ * Entry and exit rows also carry the page's own columns, which describe
+ * everyone who viewed it. These describe the visits that started or ended there.
+ * Matomo has no bounce rate for exits: its page rate is per entrance.
+ */
+const COLUMNS_BY_METHOD: Record<
+  string,
+  Record<string, string | undefined> | undefined
+> = {
+  'Actions.getEntryPageUrls': {
+    sessions: 'entry_nb_visits',
+    activeUsers: 'entry_nb_uniq_visitors',
+    bounceRate: 'bounce_rate',
+  },
+  'Actions.getExitPageUrls': {
+    sessions: 'exit_nb_visits',
+    activeUsers: 'exit_nb_uniq_visitors',
+    bounceRate: undefined,
+  },
+};
+
+/** For each location dimension: the name column and the code column. */
+const LOCATION_FIELDS: Record<string, { name: string; code: string }> = {
+  country: { name: 'country_name', code: 'country' },
+  region: { name: 'region_name', code: 'region' },
+  city: { name: 'city_name', code: 'city' },
+};
+
+const NOT_SET = '(not set)';
+const NOT_PROVIDED = '(not provided)';
+
 function reportMethodForDimensions(dimensions: string[]): string {
   if (dimensions.length === 0) {
     return 'VisitsSummary.get';
@@ -555,6 +604,26 @@ function reportMethodForDimensions(dimensions: string[]): string {
   ) {
     return 'Referrers.getAll';
   }
+  if (dimensions.every((name) => name === 'sessionDefaultChannelGroup')) {
+    return 'Referrers.getReferrerType';
+  }
+  if (dimensions.every((name) => name === 'landingPage')) {
+    return 'Actions.getEntryPageUrls';
+  }
+  if (dimensions.every((name) => name === 'exitPage')) {
+    return 'Actions.getExitPageUrls';
+  }
+  if (dimensions.every((name) => name === 'deviceCategory')) {
+    return 'DevicesDetection.getType';
+  }
+  // Matomo groups cities within a region and regions within a country. Leaving
+  // the wider place out would return the same name in several rows.
+  const places = dimensions.every((name) => name in LOCATION_FIELDS)
+    ? [...dimensions].sort().join()
+    : '';
+  if (places === 'country') return 'UserCountry.getCountry';
+  if (places === 'country,region') return 'UserCountry.getRegion';
+  if (places === 'city,country,region') return 'UserCountry.getCity';
   throw new NotSupportedError(
     `Matomo report dimensions (${dimensions.join(', ')})`,
     PROVIDER,
@@ -577,6 +646,8 @@ function dimensionValue(row: MatomoRow, name: string): string {
       return readString(row.date) ?? '';
     case 'pagePath':
     case 'unifiedPagePathScreen':
+    case 'landingPage':
+    case 'exitPage':
       return readString(row.url) ?? readString(row.label) ?? '';
     case 'pageTitle':
     case 'unifiedScreenName':
@@ -587,6 +658,7 @@ function dimensionValue(row: MatomoRow, name: string): string {
         ''
       );
     case 'sessionSource':
+      if (isHiddenSearchTerm(row)) return NOT_PROVIDED;
       return (
         readString(row.label) ??
         readString(row.referer_name) ??
@@ -594,32 +666,88 @@ function dimensionValue(row: MatomoRow, name: string): string {
         ''
       );
     case 'sessionMedium':
-      return (
-        readString(row.referer_type) ??
-        readString(row.refererType) ??
-        readString(row.type) ??
-        ''
-      );
+      return channelName(row.referer_type ?? row.refererType ?? row.type);
+    case 'sessionDefaultChannelGroup':
+      return channelName(row.referrer_type ?? row.label);
+    case 'deviceCategory':
+      return knownOrNotSet(readString(row.label));
+    case 'country':
+    case 'region':
+    case 'city':
+      return locationValue(row, name);
     default:
       return readString(row[name]) ?? '';
   }
 }
 
-function metricValue(row: MatomoRow, name: string): string {
+function channelName(value: unknown): string {
+  const type = readString(value) ?? '';
+  return CHANNEL_BY_REFERRER_TYPE[type] ?? type;
+}
+
+/** Search engines rarely pass the search term on. Matomo then labels the visit. */
+function isHiddenSearchTerm(row: MatomoRow): boolean {
+  if (channelName(row.referer_type ?? row.refererType) !== 'search') {
+    return false;
+  }
+  const label = readString(row.label);
+  return !label || label === 'Keyword not defined';
+}
+
+function knownOrNotSet(value: string | undefined): string {
+  return !value || value.toLowerCase() === 'unknown' ? NOT_SET : value;
+}
+
+function locationValue(row: MatomoRow, name: string): string {
+  const fields = LOCATION_FIELDS[name];
+  if (row[fields.code] === 'xx' || row.code === 'xx') return NOT_SET;
+  // Only the country report names its rows by label alone.
+  const label = name === 'country' ? readString(row.label) : undefined;
+  return knownOrNotSet(readString(row[fields.name]) ?? label);
+}
+
+/** A metric cell, marked `missing` when Matomo did not report the metric. */
+function reportMetric(
+  row: MatomoRow,
+  name: string,
+  method: string,
+): { value: string; missing?: boolean } {
+  const columns = COLUMNS_BY_METHOD[method];
+  let raw = rawMetric(row, name);
+  if (columns && name in columns) {
+    const column = columns[name];
+    raw = column ? row[column] : undefined;
+  } else if (name === 'activeUsers') {
+    // `nb_users` counts logged-in user IDs, so it does not stand in for visitors.
+    raw = row.nb_uniq_visitors;
+  }
+
+  const value = readNumber(raw);
+  if (value !== undefined) return { value: String(value) };
+  // An empty day is an observed day without visits, so its zeros are real.
+  const empty = Object.keys(row).every((key) => key === 'date');
+  return empty ? { value: '0' } : { value: '0', missing: true };
+}
+
+function rawMetric(row: MatomoRow, name: string): unknown {
   switch (name) {
     case 'activeUsers':
-      return readNumericString(row.nb_uniq_visitors ?? row.nb_users);
+      return row.nb_uniq_visitors ?? row.nb_users;
     case 'sessions':
-      return readNumericString(row.nb_visits);
+      return row.nb_visits;
     case 'bounceRate':
-      return readNumericString(row.bounce_rate);
+      return row.bounce_rate;
     case 'averageSessionDuration':
-      return readNumericString(row.avg_time_on_site);
+      return row.avg_time_on_site;
     case 'screenPageViews':
-      return readNumericString(row.nb_hits ?? row.nb_pageviews);
+      return row.nb_hits ?? row.nb_pageviews;
     default:
-      return readNumericString(row[name]);
+      return row[name];
   }
+}
+
+function metricValue(row: MatomoRow, name: string): string {
+  return readNumericString(rawMetric(row, name));
 }
 
 function realtimeMetricValue(row: MatomoRow, name: string): string {
@@ -646,17 +774,19 @@ function readString(value: unknown): string | undefined {
 }
 
 function readNumericString(value: unknown): string {
-  if (typeof value === 'number') return String(value);
-  if (typeof value !== 'string') return '0';
+  return String(readNumber(value) ?? 0);
+}
+
+function readNumber(value: unknown): number | undefined {
+  if (typeof value === 'number') return value;
+  if (typeof value !== 'string') return undefined;
 
   const trimmed = value.trim();
-  if (!trimmed) return '0';
-  if (trimmed.includes(':')) {
-    return String(parseDurationSeconds(trimmed));
-  }
+  if (!trimmed) return undefined;
+  if (trimmed.includes(':')) return parseDurationSeconds(trimmed);
 
   const numeric = Number(trimmed.replace('%', ''));
-  return Number.isFinite(numeric) ? String(numeric) : '0';
+  return Number.isFinite(numeric) ? numeric : undefined;
 }
 
 function parseDurationSeconds(value: string): number {
