@@ -35,11 +35,11 @@ allowBuilds:
 # These are separate repos (ocr, pdf, spider) whose transitive deps pull in
 # old SDK versions. The catalog + overrides below keep everything aligned.
 catalog:
-  '@happyvertical/ocr': ^0.61.1
-  '@happyvertical/pdf': ^0.67.3
+  '@happyvertical/ocr': ^0.62.2
+  '@happyvertical/pdf': ^0.67.4
   '@happyvertical/spider': ^1.1.14
 
 minimumReleaseAgeExclude:
-  - '@happyvertical/ocr@0.61.1'
-  - '@happyvertical/pdf@0.67.3'
+  - '@happyvertical/ocr@0.62.2'
+  - '@happyvertical/pdf@0.67.4'
   - '@happyvertical/spider@1.1.14'

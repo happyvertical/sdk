@@ -74,12 +74,12 @@ test('Documents publishes its direct HappyVertical dependency contract', () => {
 test('Documents catalog ranges accept the audited released dependency family', () => {
   const catalog = readCatalog();
   const releasedDependencies = {
-    '@happyvertical/ocr': '0.61.1',
-    '@happyvertical/pdf': '0.67.3',
+    '@happyvertical/ocr': '0.62.2',
+    '@happyvertical/pdf': '0.67.4',
     '@happyvertical/spider': '1.1.14',
   };
 
-  assert.equal(catalog.get('@happyvertical/ocr'), '^0.61.1');
+  assert.equal(catalog.get('@happyvertical/ocr'), '^0.62.2');
   for (const [name, version] of Object.entries(releasedDependencies)) {
     const range = catalog.get(name);
     assert.ok(
