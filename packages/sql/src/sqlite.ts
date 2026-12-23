@@ -5,7 +5,6 @@ import {
   executionAsyncResource,
 } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
-import { resolve } from 'node:path';
 import { types as utilTypes } from 'node:util';
 import { DatabaseError } from '@happyvertical/utils';
 import type { Client, InArgs, InStatement, Transaction } from '@libsql/client';
@@ -39,7 +38,6 @@ import { describeWhere } from './shared/raw-key';
 import { redactDatabaseUrl } from './shared/redact-database-url';
 import { getCachedSqliteDatabase } from './shared/sqlite-connection-cache';
 import {
-  absoluteSqliteUrl,
   createSqliteReopenOptions,
   remoteSqliteUrl,
   trackSqliteFile,
@@ -1469,14 +1467,22 @@ export async function getDatabase(
     requireAppPrivateRoot(secureOptions, process.platform);
     // One copy for the checks and for `reopenOptions()`, so a caller changing
     // its object while the file opens cannot make the two disagree.
-    const secureFile = { ...secureOptions };
-    // On Android a cached connection is only shared for the same file under the
-    // same boundary; a `dbid` alone would skip the checks for the new request.
+    const secureFile = {
+      driver: secureOptions.driver,
+      custody: secureOptions.custody,
+      root: secureOptions.root,
+      windowsCustody: secureOptions.windowsCustody,
+      appPrivateRoot: secureOptions.appPrivateRoot,
+    };
+    // On Android a cached connection is only shared for the same request; a
+    // `dbid` alone would skip the checks for a new one. The strings are compared
+    // as given, since two spellings of one path may not both be accepted.
     const identity =
       process.platform === 'android'
         ? JSON.stringify([
-            absoluteSqliteUrl(url),
-            secureFile.root && resolve(secureFile.root),
+            process.cwd(),
+            url,
+            secureFile.root,
             secureFile.appPrivateRoot,
           ])
         : undefined;

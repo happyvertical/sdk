@@ -4088,14 +4088,16 @@ describe.skipIf(process.platform === 'win32')(
 
     it('reopens with the settings it was opened with', async () => {
       const root = await makeTempRoot();
-      const custody = { ...secureFile, root };
+      // `root` is inherited: it must be read, not lost in the copy.
+      const inherited = { root };
+      const custody = Object.assign(Object.create(inherited), secureFile);
       const opening = getSqliteDatabase({
         type: 'sqlite',
         url: join(root, 'snapshot.db'),
         secureFile: custody,
         cache: false,
       });
-      custody.root = '/changed/while/opening';
+      inherited.root = '/changed/while/opening';
       const db = await opening;
       expect(db.reopenOptions?.().secureFile).toMatchObject({ root });
       await db.close?.();
