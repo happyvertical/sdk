@@ -1229,6 +1229,13 @@ export interface SecureSqliteFileOptions {
    * `verify` must throw or reject to refuse. Without it, Windows fails closed.
    */
   windowsCustody?: SecureSqliteWindowsCustody;
+  /**
+   * Required on Android and refused everywhere else: the app's private data
+   * directory (`Context.getDataDir()`), as a canonical absolute path. The
+   * custody walk starts there, because the directories above it belong to the
+   * platform and an app cannot inspect them.
+   */
+  appPrivateRoot?: string;
 }
 
 /**
@@ -1462,6 +1469,7 @@ export async function getDatabase(
           custody: secureOptions.custody,
           root: secureOptions.root,
           windowsCustody: secureOptions.windowsCustody,
+          appPrivateRoot: secureOptions.appPrivateRoot,
         }),
       ),
     );

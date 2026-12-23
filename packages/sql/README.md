@@ -355,7 +355,8 @@ same-account processes requires OS sandboxing plus a descriptor-relative/custom
 SQLite VFS. Keep the custody contract in force for the full connection lifetime.
 
 The secure path is supported on macOS and Linux with Node.js 24.18.0 or newer,
-and on Windows when the caller supplies `windowsCustody`:
+on Android when the caller supplies `appPrivateRoot` (below), and on Windows
+when the caller supplies `windowsCustody`:
 
 ```typescript
 secureFile: {
@@ -379,6 +380,26 @@ across checks. `verify` runs before the leaf is created and again afterwards
 with the leaf appended (an existing leaf is verified on both passes); a created
 leaf is removed if the second pass fails. Without `windowsCustody`, Windows
 fails closed. The option is ignored on macOS and Linux.
+
+On Android the caller supplies `appPrivateRoot`, the app's own data directory:
+
+```typescript
+secureFile: {
+  driver: 'node:sqlite',
+  custody: 'trusted-parent',
+  appPrivateRoot: '/data/user/0/com.example.app', // Context.getDataDir(), canonical
+}
+```
+
+The directories above an app's data directory belong to Android's `system`
+user, so the walk starts at `appPrivateRoot` instead of `/`. That directory must
+be canonical, owned by the current uid and closed to group and world (Android
+creates it with mode `0700`). Every directory from it down to the database must
+be owned by the current uid with no group/world write permission; note that
+`Context.getFilesDir()` is group-writable, so create a `0700` directory of your
+own. Without the option Android fails closed, and passing it on any other
+platform is refused.
+
 The runtime version is checked before `node:sqlite` is imported or the database
 is opened. Secure mode fails closed on older or malformed runtime versions,
 other platforms, and when combined with remote LibSQL URLs, `:memory:`, LibSQL
