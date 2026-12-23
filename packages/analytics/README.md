@@ -14,12 +14,32 @@ Page reports use `Actions.getPageUrls`. For compatibility, `pagePath` and
 to its label. Consumers matching local content paths should parse the URL at
 their application boundary.
 
-`activeUsers` reads `nb_uniq_visitors` or `nb_users`. When Matomo omits both,
-the current provider returns zero; this means the visitor metric is unavailable,
-not proof that there were no visitors. `nb_visits` maps to `sessions` and must
+A metric Matomo does not report for a row is returned as `{ value: '0',
+missing: true }`; an observed zero has no `missing` flag. Days without visits are
+observed zeros. `activeUsers` is `nb_uniq_visitors`; when Matomo omits it (for
+example for multi-day ranges) the cell is `missing`, also when `nb_users`, the
+count of logged-in user IDs, is present. `nb_visits` maps to `sessions` and must
 not be substituted for unique visitors. Page-view metrics read `nb_hits` or
-`nb_pageviews`. Consumers should use the available metrics and distinguish an
-unavailable visitor count from an observed zero.
+`nb_pageviews`.
+
+| Dimensions | Matomo report | Values |
+| --- | --- | --- |
+| `sessionDefaultChannelGroup` | `Referrers.getReferrerType` | All visits: `direct`, `search`, `website`, `social`, `campaign`, `ai` |
+| `sessionSource`, `sessionMedium` | `Referrers.getAll` | Where visits came from. `sessionMedium` uses the channel names; a hidden search term is `(not provided)`. Matomo leaves direct entries out |
+| `landingPage` | `Actions.getEntryPageUrls` | `sessions` is the visits that started on the page |
+| `exitPage` | `Actions.getExitPageUrls` | `sessions` is the visits that ended on the page |
+| `deviceCategory` | `DevicesDetection.getType` | Matomo's English device names |
+| `country` | `UserCountry.getCountry` | English names |
+| `region`, `country` | `UserCountry.getRegion` | English names |
+| `city`, `region`, `country` | `UserCountry.getCity` | English names |
+
+Entry and exit rows count only the visits and visitors that started or ended on
+the page. Matomo has no bounce rate for exits, so it is `missing` there. A city
+or region must be asked for together with its wider places, because names repeat.
+
+Unknown devices and places are `(not set)`. Matomo's location quality depends on
+the installation: without a geolocation database it guesses the country from the
+browser language, and IP anonymisation can blur regions and cities.
 
 Run package validation with `pnpm --filter @happyvertical/analytics test` and
 `pnpm exec turbo run build --filter=@happyvertical/analytics`.

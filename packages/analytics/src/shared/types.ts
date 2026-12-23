@@ -611,7 +611,14 @@ export interface RealtimeReportOptions {
  */
 export interface ReportRow {
   dimensionValues: { value: string }[];
-  metricValues: { value: string }[];
+  metricValues: {
+    value: string;
+    /**
+     * The provider did not report this metric for this row. `value` is then a
+     * placeholder `'0'`, not an observed zero.
+     */
+    missing?: boolean;
+  }[];
 }
 
 /**
