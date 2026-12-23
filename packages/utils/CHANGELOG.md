@@ -1,5 +1,17 @@
 # @happyvertical/utils
 
+## 0.126.0
+
+### Minor Changes
+
+- ### Breaking Changes
+
+  - harden input handling in sql, email, video, documents and other packages (#1671)
+
+  ### Bug Fixes
+
+  - harden input handling in sql, email, video, documents and other packages (#1671)
+
 ## 0.125.0
 
 ## 0.124.6

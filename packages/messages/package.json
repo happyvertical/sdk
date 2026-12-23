@@ -1,6 +1,6 @@
 {
   "name": "@happyvertical/messages",
-  "version": "0.125.0",
+  "version": "0.126.0",
   "description": "Unified multi-channel messaging with adapter-based architecture (Slack, Twitter, Email, SMS)",
   "type": "module",
   "main": "./dist/index.js",
