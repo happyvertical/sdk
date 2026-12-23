@@ -1,6 +1,6 @@
 {
   "name": "@happyvertical/sandbox",
-  "version": "0.124.5",
+  "version": "0.124.6",
   "description": "Scoped job-long sandboxes and Nomad allocation process transport",
   "type": "module",
   "main": "./dist/index.js",

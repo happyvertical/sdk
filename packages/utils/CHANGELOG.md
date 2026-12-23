@@ -1,5 +1,13 @@
 # @happyvertical/utils
 
+## 0.124.6
+
+### Patch Changes
+
+- ### Dependencies
+
+  - update vulnerable dependencies across the SDK (#1664)
+
 ## 0.124.5
 
 ### Patch Changes

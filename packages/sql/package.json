@@ -1,6 +1,6 @@
 {
   "name": "@happyvertical/sql",
-  "version": "0.124.5",
+  "version": "0.124.6",
   "description": "Database interface and portable expressions for SQLite, PostgreSQL, and DuckDB",
   "type": "module",
   "main": "./dist/index.js",

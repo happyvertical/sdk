@@ -1,5 +1,12 @@
 # @happyvertical/analytics
 
+## 0.124.6
+
+### Patch Changes
+
+- Updated dependencies
+  - @happyvertical/utils@0.124.6
+
 ## 0.124.5
 
 ### Patch Changes
