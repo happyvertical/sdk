@@ -26,8 +26,11 @@ const SINGLE_ADDRESS = new RegExp(
 /** One address in angle brackets, after an optional name of any quoted parts. */
 const NAMED_ADDRESS =
   /^((?:[^"<>,:;\\\p{Cc}]|"(?:[^"\\\p{Cc}]|\\[^\p{Cc}])*")*)<([^<>]+)>$/u;
-/** Must match every quoted part that NAMED_ADDRESS accepts, line breaks included. */
-const QUOTED_PART = /"((?:[^"\\]|\\[\s\S])*)"/gu;
+/**
+ * An escaped character or a quote mark. NAMED_ADDRESS accepts backslashes only
+ * inside quotes, so replacing these leaves the text of every quoted part.
+ */
+const QUOTING = /\\([\s\S])|"/gu;
 /** Source bytes per encoded word: 45 bytes are 60 base64 characters. */
 const ENCODED_WORD_BYTES = 45;
 
@@ -76,9 +79,7 @@ export function parseSingleAddress(
     address = named[2];
     name ||= named[1]
       .trim()
-      .replace(QUOTED_PART, (_, text: string) =>
-        text.replace(/\\([\s\S])/gu, '$1'),
-      );
+      .replace(QUOTING, (_, escaped?: string) => escaped ?? '');
   }
   if (!SINGLE_ADDRESS.test(address) || address.includes(ENCODED_WORD_START)) {
     return undefined;

@@ -44,6 +44,7 @@ describe.each(Object.entries(implementations))('%s', (_name, subject) => {
       createServer((req, res) => {
         const body = `${req.headers.host}${req.url}`;
         requests.push(body);
+        res.setHeader('content-type', 'text/plain');
         res.end(body);
       }),
     );

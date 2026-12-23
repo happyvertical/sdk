@@ -60,14 +60,23 @@ const SWSCALE_MATRICES: Record<string, string> = {
 const FORMAT_MUXERS: Record<string, string> = { mkv: 'matroska' };
 
 /**
- * Escape a value for an unquoted option in an FFmpeg filter string, so that
- * FFmpeg reads it back unchanged. Escapes apply first to the option value and
- * then to the filter graph around it.
+ * Special characters of an unquoted FFmpeg filter option. FFmpeg unescapes the
+ * filter graph and then the option value, so characters special to both levels
+ * need three backslashes, and a colon, special only to the option, needs two.
  */
+const FILTER_ESCAPES: Record<string, string> = {
+  '\\': '\\\\\\\\',
+  "'": "\\\\\\'",
+  ':': '\\\\:',
+  '[': '\\[',
+  ']': '\\]',
+  ',': '\\,',
+  ';': '\\;',
+};
+
+/** Escape a filter option value so that FFmpeg reads it back unchanged. */
 function escapeFilterValue(value: string): string {
-  return String(value)
-    .replace(/[\\':]/g, '\\$&')
-    .replace(/[\\'[\],;]/g, '\\$&');
+  return String(value).replace(/[\\':[\],;]/g, (c) => FILTER_ESCAPES[c]);
 }
 
 /**
