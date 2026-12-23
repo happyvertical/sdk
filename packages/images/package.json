@@ -23,7 +23,7 @@
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2",
-    "satori": "^0.26.0"
+    "satori": "^0.33.0"
   },
   "peerDependencies": {
     "jimp": ">=1.6.1",
