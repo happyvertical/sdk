@@ -70,7 +70,10 @@ Public `buildWhere`, `buildAggregate` and `bucketExpr` preserve ordinary SQL
 text by default, quoting keywords and explicit names. Pass
 `{ quoteIdentifiers: true }` as the fourth argument for quote-all output;
 adapter CRUD uses that policy automatically. `raw()` remains caller-authored
-WHERE SQL. Standalone `renderExpression` retains exact physical-name semantics.
+WHERE SQL; its key is valid only in the process that made it, so never store or
+transmit one. `buildAggregate` accepts `fn` values `count`, `sum`, `avg`, `min`
+and `max`; other functions need the `allowFunctions` option, set in code and
+never read from the spec. Standalone `renderExpression` retains exact physical-name semantics.
 
 DuckDB/JSON `upsert` record/conflict keys retain their existing literal physical
 name contract: spaces, dots, hyphens and quote characters are data, including

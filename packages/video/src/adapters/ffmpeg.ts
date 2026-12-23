@@ -60,6 +60,50 @@ const SWSCALE_MATRICES: Record<string, string> = {
 const FORMAT_MUXERS: Record<string, string> = { mkv: 'matroska' };
 
 /**
+ * Special characters of an unquoted FFmpeg filter option. FFmpeg unescapes the
+ * filter graph and then the option value, so characters special to both levels
+ * need three backslashes, and a colon, special only to the option, needs two.
+ */
+const FILTER_ESCAPES: Record<string, string> = {
+  '\\': '\\\\\\\\',
+  "'": "\\\\\\'",
+  ':': '\\\\:',
+  '[': '\\[',
+  ']': '\\]',
+  ',': '\\,',
+  ';': '\\;',
+};
+
+/** Escape a filter option value so that FFmpeg reads it back unchanged. */
+function escapeFilterValue(value: string): string {
+  return String(value).replace(/[\\':[\],;]/g, (c) => FILTER_ESCAPES[c]);
+}
+
+/**
+ * Remove line breaks at either end of overlay text. FFmpeg draws nothing at all,
+ * and reports no error, for text that starts or ends with an empty line.
+ */
+function trimOuterLineBreaks(text: string): string {
+  const isBreak = (index: number) => '\r\n\f\v'.includes(text[index]);
+  let start = 0;
+  let end = text.length;
+  while (start < end && isBreak(start)) start++;
+  while (end > start && isBreak(end - 1)) end--;
+  return text.slice(start, end);
+}
+
+/**
+ * Check a numeric option before it is placed in an FFmpeg filter string.
+ */
+function filterNumber(value: number, name: string): number {
+  const number = Number(value);
+  if (Number.isNaN(number)) {
+    throw new ValidationError(`${name} must be a number`);
+  }
+  return number;
+}
+
+/**
  * FFmpeg-based video processor
  *
  * @example
@@ -635,7 +679,11 @@ export class FFmpegProcessor implements VideoProcessor {
         inputs.push('-i', imagePath);
 
         const pos = this.getOverlayPosition(overlay.position);
-        filterComplex = `[1:v]${overlay.width ? `scale=${overlay.width}:-1,` : ''}format=rgba,colorchannelmixer=aa=${overlay.opacity ?? 1}[ovr];[0:v][ovr]overlay=${pos.x}:${pos.y}`;
+        const width = overlay.width
+          ? `scale=${filterNumber(overlay.width, 'width')}:-1,`
+          : '';
+        const opacity = filterNumber(overlay.opacity ?? 1, 'opacity');
+        filterComplex = `[1:v]${width}format=rgba,colorchannelmixer=aa=${opacity}[ovr];[0:v][ovr]overlay=${pos.x}:${pos.y}`;
 
         if (overlay.startTime !== undefined || overlay.endTime !== undefined) {
           const enable = this.getEnableExpression(
@@ -648,17 +696,17 @@ export class FFmpegProcessor implements VideoProcessor {
         const textOpts = overlay.textOptions ?? {};
         const pos = this.getOverlayPosition(overlay.position);
 
-        filterComplex = `drawtext=text='${this.escapeFFmpegText(overlay.content as string)}'`;
+        filterComplex = `drawtext=${await this.getTextSource(overlay.content, tempDir)}`;
         filterComplex += `:x=${pos.x}:y=${pos.y}`;
-        filterComplex += `:fontsize=${textOpts.fontSize ?? 24}`;
-        filterComplex += `:fontcolor=${textOpts.fontColor ?? 'white'}`;
+        filterComplex += `:fontsize=${filterNumber(textOpts.fontSize ?? 24, 'fontSize')}`;
+        filterComplex += `:fontcolor=${escapeFilterValue(textOpts.fontColor ?? 'white')}`;
 
         if (textOpts.fontFamily) {
-          filterComplex += `:fontfile=${textOpts.fontFamily}`;
+          filterComplex += `:fontfile=${escapeFilterValue(textOpts.fontFamily)}`;
         }
 
         if (textOpts.backgroundColor) {
-          filterComplex += `:box=1:boxcolor=${textOpts.backgroundColor}:boxborderw=${textOpts.padding ?? 10}`;
+          filterComplex += `:box=1:boxcolor=${escapeFilterValue(textOpts.backgroundColor)}:boxborderw=${filterNumber(textOpts.padding ?? 10, 'padding')}`;
         }
 
         if (overlay.startTime !== undefined || overlay.endTime !== undefined) {
@@ -705,20 +753,22 @@ export class FFmpegProcessor implements VideoProcessor {
       const metadata = await this.getMetadata(inputPath);
 
       // Create lower-third filter
-      const startTime = config.startTime ?? 0;
-      const duration = config.duration ?? 5;
+      const startTime = filterNumber(config.startTime ?? 0, 'startTime');
+      const duration = filterNumber(config.duration ?? 5, 'duration');
       const endTime = startTime + duration;
 
-      const primaryColor = config.primaryColor ?? '0x1a1a1a';
+      const boxColor = escapeFilterValue(
+        `${config.primaryColor ?? '0x1a1a1a'}@0.8`,
+      );
 
       // Build drawtext filter for lower-third
       const titleY = metadata.height - 100;
       const subtitleY = metadata.height - 60;
 
-      let filter = `drawtext=text='${this.escapeFFmpegText(config.title)}':x=50:y=${titleY}:fontsize=32:fontcolor=white:box=1:boxcolor=${primaryColor}@0.8:boxborderw=10:enable='between(t,${startTime},${endTime})'`;
+      let filter = `drawtext=${await this.getTextSource(config.title, tempDir)}:x=50:y=${titleY}:fontsize=32:fontcolor=white:box=1:boxcolor=${boxColor}:boxborderw=10:enable='between(t,${startTime},${endTime})'`;
 
       if (config.subtitle) {
-        filter += `,drawtext=text='${this.escapeFFmpegText(config.subtitle)}':x=50:y=${subtitleY}:fontsize=20:fontcolor=white@0.9:enable='between(t,${startTime},${endTime})'`;
+        filter += `,drawtext=${await this.getTextSource(config.subtitle, tempDir)}:x=50:y=${subtitleY}:fontsize=20:fontcolor=white@0.9:enable='between(t,${startTime},${endTime})'`;
       }
 
       const args = [
@@ -1187,7 +1237,7 @@ export class FFmpegProcessor implements VideoProcessor {
     x: string;
     y: string;
   } {
-    const padding = position.padding ?? 20;
+    const padding = filterNumber(position.padding ?? 20, 'position.padding');
 
     let x: string;
     let y: string;
@@ -1232,26 +1282,33 @@ export class FFmpegProcessor implements VideoProcessor {
    */
   private getEnableExpression(startTime?: number, endTime?: number): string {
     if (startTime !== undefined && endTime !== undefined) {
-      return `between(t,${startTime},${endTime})`;
+      return `between(t,${filterNumber(startTime, 'startTime')},${filterNumber(endTime, 'endTime')})`;
     }
     if (startTime !== undefined) {
-      return `gte(t,${startTime})`;
+      return `gte(t,${filterNumber(startTime, 'startTime')})`;
     }
     if (endTime !== undefined) {
-      return `lte(t,${endTime})`;
+      return `lte(t,${filterNumber(endTime, 'endTime')})`;
     }
     return '1';
   }
 
   /**
-   * Escape text for FFmpeg drawtext filter
+   * Write overlay text to a file and return the drawtext options that render
+   * it verbatim, apart from line breaks at either end. The text itself never becomes part of the filter string.
    */
-  private escapeFFmpegText(text: string): string {
-    return text
-      .replace(/\\/g, '\\\\')
-      .replace(/'/g, "\\'")
-      .replace(/:/g, '\\:')
-      .replace(/\[/g, '\\[')
-      .replace(/\]/g, '\\]');
+  private async getTextSource(
+    text: Buffer | string,
+    tempDir: string,
+  ): Promise<string> {
+    const content = trimOuterLineBreaks(text.toString());
+    // Older FFmpeg releases reject an empty text file
+    if (content === '') return "text=''";
+    const textPath = await this.saveToTemp(
+      Buffer.from(content, 'utf8'),
+      'txt',
+      tempDir,
+    );
+    return `textfile=${escapeFilterValue(textPath)}:expansion=none`;
   }
 }

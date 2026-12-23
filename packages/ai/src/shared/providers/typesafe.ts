@@ -45,6 +45,7 @@ import type {
   VoiceListOptions,
 } from '../types';
 import { AIError, AuthenticationError } from '../types';
+import { stripTrailingSlashes } from './trailing-slashes';
 import { emitUsage } from './usage';
 
 const PROVIDER = 'typesafe';
@@ -356,7 +357,7 @@ export class TypeSafeProvider implements AIInterface {
   constructor(options: TypeSafeOptions) {
     this.options = normalizeBaseAIOptions({
       ...options,
-      baseUrl: (options.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, ''),
+      baseUrl: stripTrailingSlashes(options.baseUrl || DEFAULT_BASE_URL),
     });
   }
 

@@ -428,6 +428,30 @@ describe('ImgproxyAdapter', () => {
   });
 
   describe('getDimensions', () => {
+    it('builds unpadded URL-safe source and signature segments', () => {
+      const options = { width: 300, height: 200, format: 'webp' };
+      // Encodes to base64 containing '+', '/' and padding
+      const source = 'https://example.com/?>>>???~~~é.jpg';
+      const path =
+        'rs:fill:300:200/aHR0cHM6Ly9leGFtcGxlLmNvbS8_Pj4-Pz8_fn5-w6kuanBn.webp';
+      const unsigned = new ImgproxyAdapter({
+        type: 'imgproxy',
+        baseUrl: 'https://imgproxy.example.com',
+      });
+      expect(unsigned.getSignedUrl(source, options)).toBe(
+        `https://imgproxy.example.com/unsafe/${path}`,
+      );
+      const signed = new ImgproxyAdapter({
+        type: 'imgproxy',
+        baseUrl: 'https://imgproxy.example.com/',
+        key: '0001020304',
+        salt: '0506070809',
+      }).getSignedUrl(source, options);
+      expect(signed).toBe(
+        `https://imgproxy.example.com/qjIzYN21bAIVU7V0sjMU5i3zQ4oEzgV9/${path}`,
+      );
+    });
+
     it('should fetch dimensions from imgproxy', async () => {
       // Mock fetch
       const mockFetch = vi.fn().mockResolvedValue({

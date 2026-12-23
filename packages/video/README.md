@@ -252,6 +252,12 @@ async addOverlay(
 ): Promise<Buffer>
 ```
 
+Text in `addOverlay`, `addLowerThird` and `compose` is drawn exactly as given,
+including quotes, backslashes, percent signs and line breaks, except that line
+breaks at the start or end are removed. FFmpeg `%{...}` sequences are not
+expanded. `textOptions.fontFamily` is the path of a font file
+and takes the plain path, without FFmpeg escaping.
+
 ##### File-path methods
 
 Each Buffer method has a file-path counterpart that reads the input path(s)

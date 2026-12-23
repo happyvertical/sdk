@@ -59,6 +59,7 @@ import {
   forwardUsageParts,
   withFollowUpRequest,
 } from '../usage-parts';
+import { stripTrailingSlashes } from './trailing-slashes';
 import { countOf, emitUsage, usageCounted, usageReported } from './usage';
 
 const DEFAULT_OLLAMA_HOST = 'http://localhost:11434';
@@ -209,16 +210,12 @@ interface OllamaImageGenerationResponse {
   }>;
 }
 
-function stripTrailingSlash(value: string): string {
-  return value.replace(/\/+$/, '');
-}
-
 function normalizeHost(baseUrl?: string): string {
   const rawBase = baseUrl?.trim() || DEFAULT_OLLAMA_HOST;
   const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(rawBase)
     ? rawBase
     : `http://${rawBase}`;
-  const base = stripTrailingSlash(withScheme);
+  const base = stripTrailingSlashes(withScheme);
   if (base.endsWith('/api')) return base.slice(0, -4);
   if (base.endsWith('/v1')) return base.slice(0, -3);
   return base;

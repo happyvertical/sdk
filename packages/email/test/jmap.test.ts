@@ -3,6 +3,7 @@ import { getEmailClient, JMAPAdapter } from '../src/index';
 import {
   AuthenticationError,
   FolderNotFoundError,
+  InvalidMessageError,
   MessageNotFoundError,
 } from '../src/shared/errors';
 import type { ChangeFeedBatch } from '../src/shared/types';
@@ -809,6 +810,43 @@ describe('JMAP triage write-back', () => {
     const res = await client.deleteDraft(d.id);
     expect(res.updated).toEqual([d.id]);
     expect(fx.emails.has(d.id)).toBe(false);
+  });
+
+  it('checks every address field of drafts and sent messages', async () => {
+    const client = await connected();
+    const base = {
+      from: { address: 'alice@example.test' },
+      to: [{ address: 'bob@example.test' }],
+      subject: 's',
+      text: 't',
+    };
+    const draft = await client.createDraft(base);
+    const stored = fx.emails.size;
+    for (const address of [
+      'me,other@example.test',
+      '<other@example.test',
+      'g:other@example.test;',
+      'a=?UTF-8?Q?=2C?=@example.test',
+    ]) {
+      for (const field of ['from', 'to', 'cc', 'bcc', 'replyTo']) {
+        const single = field === 'from' || field === 'replyTo';
+        const message = {
+          ...base,
+          [field]: single ? { address } : [{ address }],
+        };
+        for (const attempt of [
+          () => client.createDraft(message),
+          () => client.updateDraft(draft.id, message),
+          () => client.send(message),
+        ]) {
+          await expect(attempt()).rejects.toBeInstanceOf(InvalidMessageError);
+        }
+      }
+      await expect(
+        client.send(base, { envelope: { to: address } }),
+      ).rejects.toBeInstanceOf(InvalidMessageError);
+    }
+    expect(fx.emails.size).toBe(stored);
   });
 
   it('refuses inline attachment content and bad headers', async () => {

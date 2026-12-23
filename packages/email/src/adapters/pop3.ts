@@ -55,10 +55,19 @@ export class POP3Adapter extends BaseEmailClient {
   // ========================================================================
 
   async connect(): Promise<void> {
+    const { user, pass } = this.options.auth;
+    if (/[\r\n]/.test(user) || /[\r\n]/.test(pass)) {
+      throw new EmailError(
+        'POP3 credentials cannot contain line breaks',
+        'INVALID_CONFIG',
+        'pop3',
+      );
+    }
+
     try {
       this.client = new Pop3Command({
-        user: this.options.auth.user,
-        password: this.options.auth.pass,
+        user,
+        password: pass,
         host: this.options.host,
         port: this.options.port,
         tls: this.options.secure ?? this.options.port === 995,

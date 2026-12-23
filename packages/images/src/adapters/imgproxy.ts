@@ -225,12 +225,7 @@ export class ImgproxyAdapter implements ImageProcessorInterface {
     hmac.update(path);
 
     // imgproxy expects base64url with padding stripped
-    return hmac
-      .digest('base64')
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/, '')
-      .substring(0, 32);
+    return hmac.digest('base64url').substring(0, 32);
   }
 
   /**
@@ -238,11 +233,7 @@ export class ImgproxyAdapter implements ImageProcessorInterface {
    */
   private encodeSource(source: string): string {
     // imgproxy expects base64url encoded source
-    return Buffer.from(source)
-      .toString('base64')
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/, '');
+    return Buffer.from(source).toString('base64url');
   }
 
   /**

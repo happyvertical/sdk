@@ -29,6 +29,13 @@ import type {
   UpdateUserInput,
 } from '../shared/types.js';
 
+/** Remove every trailing `/` */
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end--;
+  return value.slice(0, end);
+}
+
 // ============================================================================
 // Kanidm Response Types
 // ============================================================================
@@ -62,7 +69,7 @@ export class KanidmAdapter implements KanidmDirectoryAdapter {
         'kanidm',
       );
     }
-    this.baseUrl = options.baseUrl.replace(/\/+$/, '');
+    this.baseUrl = trimTrailingSlashes(options.baseUrl);
     this.timeout = options.timeout ?? 30_000;
   }
 

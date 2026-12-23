@@ -75,6 +75,7 @@ describe('pglite adapter browser safety', () => {
         'shared/connection-cache.ts',
         'shared/handle-provenance.ts',
         'shared/postgres-dialect.ts',
+        'shared/raw-key.ts',
         'shared/reopen.ts',
         'shared/transaction-lock.ts',
         'shared/types.ts',

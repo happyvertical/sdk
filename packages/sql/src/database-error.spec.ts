@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import { DatabaseError } from '@happyvertical/utils';
 import { describe, expect, it } from 'vitest';
 import { getDatabase } from './index';
@@ -445,5 +446,150 @@ describe('database error diagnostics', () => {
       expect(JSON.stringify(error)).not.toContain(secret);
       expect(JSON.stringify(error)).toContain('missing_issue_744_table');
     });
+  });
+});
+
+describe('redaction cost and coverage', () => {
+  it.each([
+    ['password="my secret"', 'password=[redacted]'],
+    ["password='my secret'", 'password=[redacted]'],
+    ['password="a \\" b" tail', 'password=[redacted] tail'],
+    ['password="a \\\\" tail', 'password=[redacted] tail'],
+    // The only quote left is escaped, so it is taken as the closing one.
+    ['password="my secret\\" tail', 'password=[redacted] tail'],
+    ["password='my secret\\' tail", 'password=[redacted] tail'],
+    ['password="a\\\nb c" tail', 'password=[redacted] tail'],
+    ['password="unterminated tail', 'password=[redacted] tail'],
+    ['config.password=secret tail', 'config.password=[redacted] tail'],
+    ['config."password"=secret tail', 'config."password"=[redacted] tail'],
+    ['status="kept value"', 'status="kept value"'],
+  ])('redacts %j', (message, expected) => {
+    expect(formatDbError(new Error(message))).toBe(expected);
+  });
+
+  it.each([
+    [
+      'Key (a, b)=(x) y) already exists. Key (c)=(z) is duplicated',
+      'Key (a, b)=([redacted]) already exists. Key (c)=([redacted]) is duplicated',
+    ],
+    ['Key (a)=(x) is not present', 'Key (a)=(x) is not present'],
+    [
+      'Failing row contains (1, a). b). more',
+      'Failing row contains ([redacted]). more',
+    ],
+    ['Failing row contains (1, (a))', 'Failing row contains ([redacted])'],
+    [
+      "with value a cannot be casted b  can't be cast to INT",
+      "with value [redacted]  can't be cast to INT",
+    ],
+    [
+      'with value  cannot be cast, with value c cannot be cast',
+      'with value  [redacted] cannot be cast',
+    ],
+    ['with value  cannot be cast', 'with value [redacted] cannot be cast'],
+    ['with value cannot be cast', 'with value cannot be cast'],
+  ])('redacts the value in %j', (message, expected) => {
+    expect(formatDbError(new Error(message))).toBe(expected);
+  });
+
+  it.each([
+    ['escapes in double quotes', 'a="', '\\&', ''],
+    ['escapes in single quotes', "a='", '\\&', ''],
+    // Coverage only: this and the last case were always linear.
+    ['escaped quotes', 'a="', '\\"', ''],
+    ['dotted names', '', 'a.', ''],
+    ['key details', '', 'Key (', ''],
+    ['key values', '', 'Key (a)=(', ''],
+    [
+      'spaces after many key details that share a column end',
+      `) already exists ${'Key ('.repeat(200_000)})`,
+      ' ',
+      'x',
+    ],
+    ['key details after a key failure', ') already exists ', 'Key (', ''],
+    ['key values before a key failure', '', 'Key (a)=(', ') already exists'],
+    [
+      'cast values after a cast failure',
+      'x cannot be cast ',
+      'with value ',
+      '',
+    ],
+    ['failing rows', '', 'Failing row contains (', ''],
+    ['cast values', '', 'with value ', ''],
+    ['spaces in a cast value', 'with value', ' ', 'x'],
+    ['spaces before a cast failure', 'with value x', ' ', 'cannot be cast'],
+  ])('stays fast on 1,000,000 characters of %s', (_name, head, unit, tail) => {
+    const text = `${head}${unit.repeat(1_000_000 / unit.length)}${tail}`;
+    // `timeout` interrupts a pattern that is still backtracking, so a
+    // regression fails here instead of hanging the run.
+    runInNewContext(
+      'run()',
+      { run: () => formatDbError(new Error(text)) },
+      { timeout: 2_000 },
+    );
+  });
+
+  it('redacts tagged string bodies of the statement', () => {
+    const sql = 'SELECT $a$one$a$, $b$ two$a$ $b$, $c$three, $d$$d$';
+    const { message } = wrapDatabaseError(
+      'Failed',
+      new Error('near one or  two$a$  or $c$three'),
+      { sql },
+    );
+    expect(message).toBe('Failed: near [redacted] or [redacted] or $c$three');
+  });
+
+  it('stays fast on a statement with many unclosed tags', () => {
+    const sql = Array.from({ length: 60_000 }, (_, i) => `$a${i}$`).join('');
+    runInNewContext(
+      'run()',
+      { run: () => wrapDatabaseError('Failed', new Error('near'), { sql }) },
+      { timeout: 2_000 },
+    );
+  });
+
+  // Long enough to take several seconds if a pattern backtracks, short enough
+  // to finish: nothing can interrupt the redaction inside an adapter call.
+  const echoed = [
+    `a='${'\\&'.repeat(29)}`,
+    `a="${'\\&'.repeat(29)}`,
+    `with value${' '.repeat(3_000)}`,
+  ];
+
+  it.each([
+    'pglite',
+    'duckdb',
+  ] as const)('stays fast when %s echoes a rejected value', async (type) => {
+    const db = await getDatabase(
+      type === 'pglite'
+        ? { type, url: 'memory://', cache: false }
+        : { type, url: ':memory:', autoRegisterJSON: false, cache: false },
+    );
+    try {
+      await db.query('CREATE TABLE typed (id UUID, n INTEGER)');
+      await db.insert('typed', { n: 1 });
+      for (const value of echoed) {
+        const runs: (() => Promise<unknown>)[] = [
+          () => db.update('typed', { n: 1 }, { n: value }),
+          () => db.query('SELECT CAST($1 AS INTEGER)', value),
+        ];
+        // DuckDB compares as text here, so only PostgreSQL rejects the value.
+        if (type === 'pglite') {
+          runs.push(
+            () => db.get('typed', { id: value }),
+            () => db.list('typed', { n: value }),
+            () => db.delete('typed', { id: value }),
+          );
+        }
+        for (const run of runs) {
+          const start = performance.now();
+          const error = await run().catch((reason: unknown) => reason);
+          expect(performance.now() - start).toBeLessThan(1_000);
+          expect(error).toBeInstanceOf(DatabaseError);
+        }
+      }
+    } finally {
+      await db.close?.();
+    }
   });
 });

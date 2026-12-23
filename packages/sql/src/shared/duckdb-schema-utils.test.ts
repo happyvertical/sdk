@@ -242,3 +242,39 @@ describe('duckdb-schema-utils', () => {
     });
   });
 });
+
+describe('index statement parsing cost and coverage', () => {
+  it('parses each supported spelling', () => {
+    for (const [sql, name, columns, unique] of [
+      ['CREATE INDEX i ON t (a)', 'i', ['a'], false],
+      ['create unique index i on "t" ("a", b)', 'i', ['a', 'b'], true],
+      ['CREATE INDEX IF NOT EXISTS i ON t(a) WHERE (b)', 'i', ['a'], false],
+      ['CREATE INDEX i ON t (lower(a))', 'i', ['lower(a'], false],
+      // An empty list is skipped, as is text around the statement.
+      ['CREATE INDEX i ON t () CREATE INDEX j ON t (a)', 'j', ['a'], false],
+      ['-- note\nCREATE INDEX i ON t (a);', 'i', ['a'], false],
+    ] as const) {
+      expect(parseIndexStatement(sql)).toMatchObject({ name, columns, unique });
+    }
+    for (const sql of [
+      '',
+      'CREATE INDEX i ON t',
+      'CREATE INDEX i ON t (a',
+      'CREATE INDEX i ON t ()',
+      'DROP INDEX i',
+    ]) {
+      expect(parseIndexStatement(sql)).toBeNull();
+    }
+  });
+
+  it('stays fast on repeated and padded input', () => {
+    const start = performance.now();
+    parseIndexStatement('create index 0 on 0(('.repeat(20_000));
+    const { ddl } = convertUniqueIndexesToInlineConstraints(
+      `CREATE TABLE t (\n  a TEXT${' '.repeat(80_000)}NOT NULL  \n)`,
+      ['CREATE UNIQUE INDEX i ON t (a)'],
+    );
+    expect(performance.now() - start).toBeLessThan(1_000);
+    expect(ddl).toMatch(/NOT NULL,\n {2}UNIQUE\("a"\)\n\)$/);
+  });
+});

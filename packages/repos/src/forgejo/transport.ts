@@ -5,6 +5,7 @@ import type {
   ForgeTransport,
   ForgeTransportRequest,
 } from '../forge/types.js';
+import { trimTrailingSlashes } from '../trailing-slashes.js';
 
 /** Fixed or lazily resolved Forgejo access token. */
 export type ForgejoTokenSource = string | (() => string | Promise<string>);
@@ -108,7 +109,7 @@ export class ForgejoTransport implements ForgeTransport {
     }
     this.token = options.token;
     this.origin = url.origin;
-    this.baseUrl = url.href.replace(/\/+$/, '');
+    this.baseUrl = trimTrailingSlashes(url.href);
     this.fetchImplementation = options.fetch ?? globalThis.fetch;
   }
 

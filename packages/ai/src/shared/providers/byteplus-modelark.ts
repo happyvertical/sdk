@@ -53,6 +53,7 @@ import type {
   VoiceListOptions,
 } from '../types';
 import { AIError, AuthenticationError } from '../types';
+import { stripTrailingSlashes } from './trailing-slashes';
 import { emitUsage } from './usage';
 
 const DEFAULT_MODELARK_BASE_URL =
@@ -324,9 +325,8 @@ export class ByteplusModelArkProvider implements AIInterface {
   }
 
   private get baseUrl(): string {
-    return (this.options.baseUrl || DEFAULT_MODELARK_BASE_URL).replace(
-      /\/+$/,
-      '',
+    return stripTrailingSlashes(
+      this.options.baseUrl || DEFAULT_MODELARK_BASE_URL,
     );
   }
 

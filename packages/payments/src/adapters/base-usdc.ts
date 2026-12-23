@@ -982,6 +982,13 @@ function normalizeDerivationIndex(index: number): number {
   return index;
 }
 
+/** Remove every trailing `/` */
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end--;
+  return value.slice(0, end);
+}
+
 function normalizeDerivationPathPrefix(value: string): string {
   if (typeof value !== 'string') {
     throw new PaymentConfigurationError(
@@ -989,7 +996,7 @@ function normalizeDerivationPathPrefix(value: string): string {
     );
   }
 
-  const normalized = value.trim().replace(/\/+$/, '');
+  const normalized = trimTrailingSlashes(value.trim());
 
   if (!normalized) {
     throw new PaymentConfigurationError(

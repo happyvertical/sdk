@@ -23,6 +23,7 @@ import {
   validatePlainColumnName,
   validateTableName,
 } from './alter-utils';
+import { describeWhere } from './raw-key';
 import type {
   QueryResult as BaseQueryResult,
   ColumnDefinitionWithName,
@@ -353,7 +354,7 @@ export function createVectorCapabilities(
         throw new DatabaseError('Failed to upsert vector', {
           table,
           column,
-          where,
+          where: describeWhere(where),
           originalError: formatDbError(e),
         });
       }
@@ -1165,7 +1166,7 @@ export function createPostgresDialect(host: PostgresDialectHost) {
       if (!inserted) {
         throw new DatabaseError('Failed to insert and retrieve record', {
           table,
-          where,
+          where: describeWhere(where),
           data,
         });
       }
@@ -1206,7 +1207,7 @@ export function createPostgresDialect(host: PostgresDialectHost) {
       } catch (e) {
         throw new DatabaseError('Failed to delete records from table', {
           table,
-          where,
+          where: describeWhere(where),
           originalError: formatDbError(e),
         });
       }
@@ -1247,7 +1248,7 @@ export function createPostgresDialect(host: PostgresDialectHost) {
       } catch (e) {
         throw new DatabaseError('Failed to count records in table', {
           table,
-          where,
+          where: describeWhere(where),
           originalError: formatDbError(e),
         });
       }

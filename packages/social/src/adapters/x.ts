@@ -41,6 +41,16 @@ const X_API_MEDIA_METADATA_URL = 'https://api.x.com/2/media/metadata';
 const X_OAUTH_TOKEN_URL = 'https://api.x.com/2/oauth2/token';
 
 /**
+ * X post ids are 64-bit numbers in decimal. Anything else would change the
+ * request it is placed in.
+ */
+function assertPostId(id: string): void {
+  if (!/^\d{1,19}$/.test(id)) {
+    throw new SocialError('X post id must be numeric', 'INVALID_POST_ID', 'x');
+  }
+}
+
+/**
  * X (Twitter) adapter for publishing
  *
  * @example
@@ -80,21 +90,22 @@ export class XAdapter implements SocialPlatform {
     params: Record<string, string>,
   ): string {
     const { apiKey, apiSecret, accessSecret } = this.requireOAuth1Config();
-    const oauthParams: Record<string, string> = {
+    const protocolParams: Record<string, string> = {
       oauth_consumer_key: apiKey,
       oauth_nonce: this.generateNonce(),
       oauth_signature_method: 'HMAC-SHA1',
       oauth_timestamp: Math.floor(Date.now() / 1000).toString(),
       oauth_token: this.config.accessToken,
       oauth_version: '1.0',
-      ...params,
     };
+    const signedParams = { ...params, ...protocolParams };
 
     // Sort and encode parameters
-    const sortedParams = Object.keys(oauthParams)
+    const sortedParams = Object.keys(signedParams)
       .sort()
       .map(
-        (k) => `${this.percentEncode(k)}=${this.percentEncode(oauthParams[k])}`,
+        (k) =>
+          `${this.percentEncode(k)}=${this.percentEncode(signedParams[k])}`,
       )
       .join('&');
 
@@ -113,14 +124,13 @@ export class XAdapter implements SocialPlatform {
 
     // Build Authorization header
     const authParams: Record<string, string> = {
-      ...oauthParams,
+      ...protocolParams,
       oauth_signature: signature,
     };
 
     return (
       'OAuth ' +
       Object.keys(authParams)
-        .filter((k) => k.startsWith('oauth_'))
         .sort()
         .map(
           (k) =>
@@ -383,6 +393,10 @@ export class XAdapter implements SocialPlatform {
             ? 'X dry run: no post was created.'
             : 'X has no non-public text staging endpoint; no post was created.',
       });
+    }
+
+    if (text.replyTo) {
+      assertPostId(text.replyTo);
     }
 
     const response = await this.makeRequest(
@@ -736,6 +750,7 @@ export class XAdapter implements SocialPlatform {
   }
 
   async getPost(postId: string): Promise<Post> {
+    assertPostId(postId);
     const response = await this.makeRequest(
       'GET',
       `${X_API_URL}/tweets/${postId}?tweet.fields=created_at,public_metrics,attachments&expansions=attachments.media_keys&media.fields=type`,
@@ -768,6 +783,7 @@ export class XAdapter implements SocialPlatform {
   }
 
   async deletePost(postId: string): Promise<void> {
+    assertPostId(postId);
     const response = await this.makeRequest(
       'DELETE',
       `${X_API_URL}/tweets/${postId}`,

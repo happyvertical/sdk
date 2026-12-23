@@ -248,7 +248,7 @@ describe('BaseUsdcAdapter', () => {
     expect(option.metadata).toMatchObject({
       derivationIndexes: expect.arrayContaining([expect.any(Number)]),
     });
-    expect((option.metadata?.derivationIndexes as number[]).length).toBe(4);
+    expect(option.metadata?.derivationIndexes).toHaveLength(4);
     expect(option.settlementAmount).toBe(1_250_000);
     expect(option.paymentUri).toContain('uint256=1250000');
   });
@@ -413,6 +413,32 @@ describe('BaseUsdcAdapter', () => {
     expect(addressDeriver.mock.calls[0]?.[0].path).toMatch(
       /^m\/44\/60\/0\/\d+/,
     );
+  });
+
+  it('ignores trailing slashes in derivation path prefixes', async () => {
+    const addressDeriver = vi.fn(() => payTo);
+    const createWith = (derivationPathPrefix: string) =>
+      new BaseUsdcAdapter({
+        rpcUrl: 'https://base.example.test',
+        fetch: createRpcFetch(),
+        addressDeriver,
+        derivationPathPrefix,
+      });
+
+    await createWith('m/44/60/0/// ').createPaymentOption({
+      quoteId: 'quote-trailing-slashes',
+      amount: 125,
+      currency: 'USD',
+      expiresAt: futureExpiresAt(),
+    });
+    expect(addressDeriver.mock.calls[0]?.[0].path).toMatch(
+      /^m\/44\/60\/0\/\d+/,
+    );
+    expect(() => createWith('///')).toThrow('must not be empty');
+
+    const started = performance.now();
+    createWith(`m${'/'.repeat(100_000)}0`);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it('rejects blank Base USDC quote ids before address derivation', async () => {

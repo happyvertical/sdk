@@ -40,6 +40,7 @@ import {
   type ReadOptions,
   type WriteOptions,
 } from '../shared/types';
+import { urlCachePath } from './url-cache-path';
 
 /**
  * Local filesystem provider using Node.js fs module with full feature support
@@ -745,11 +746,7 @@ export class LocalFilesystemProvider extends BaseFilesystemProvider {
   ): Promise<string> {
     const parsedUrl = new URL(url);
     const downloadPath =
-      targetPath ||
-      join(
-        getTempDirectory('downloads'),
-        parsedUrl.hostname + parsedUrl.pathname,
-      );
+      targetPath || urlCachePath(getTempDirectory(), parsedUrl);
 
     if (!existsSync(downloadPath)) {
       await mkdir(dirname(downloadPath), { recursive: true });

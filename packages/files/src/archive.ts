@@ -1089,7 +1089,11 @@ function normalizeEntryPath(rawPath: string): string {
       );
     }
 
-    const basename = segment.split('.', 1)[0].replace(/[. ]+$/u, '');
+    // The part before the first dot; Windows also ignores spaces after it
+    const beforeDot = segment.split('.', 1)[0];
+    let end = beforeDot.length;
+    while (end > 0 && beforeDot[end - 1] === ' ') end--;
+    const basename = beforeDot.slice(0, end);
     if (WINDOWS_RESERVED_DEVICE_BASENAME.test(basename)) {
       throw new UnsafeZipEntryError(
         'windows-reserved-path',

@@ -56,15 +56,28 @@ export function parseIndexStatement(indexSQL: string): ParsedIndex | null {
 
   // Match: CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON table (columns)
   // Support both quoted and unquoted identifiers: table, "table", columns, "columns"
-  const match = trimmed.match(
-    /CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s+ON\s+(?:"?\w+"?)\s*\(([^)]+)\)/i,
+  const statements = trimmed.matchAll(
+    /CREATE\s+(UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s+ON\s+"?\w+"?\s*\(/gi,
   );
+  // The column list is found by position: matching it in the pattern rescans the
+  // rest of the text from every statement start.
+  let match: RegExpMatchArray | undefined;
+  let columnsStr = '';
+  for (const candidate of statements) {
+    const start = candidate.index + candidate[0].length;
+    const end = trimmed.indexOf(')', start);
+    if (end === -1) break;
+    if (end === start) continue;
+    match = candidate;
+    columnsStr = trimmed.slice(start, end);
+    break;
+  }
 
   if (!match) {
     return null;
   }
 
-  const [, uniqueKeyword, name, columnsStr] = match;
+  const [, uniqueKeyword, name] = match;
 
   // Remove quotes from column names
   const columns = columnsStr
@@ -172,9 +185,8 @@ export function convertUniqueIndexesToInlineConstraints(
   if (closingParenIndex > 0) {
     const prevLine = modifiedLines[closingParenIndex - 1].trim();
     if (!prevLine.endsWith(',')) {
-      modifiedLines[closingParenIndex - 1] = modifiedLines[
-        closingParenIndex - 1
-      ].replace(/\s*$/, ',');
+      modifiedLines[closingParenIndex - 1] =
+        `${modifiedLines[closingParenIndex - 1].trimEnd()},`;
     }
   }
 

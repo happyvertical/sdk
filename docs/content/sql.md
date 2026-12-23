@@ -368,6 +368,11 @@ buildWhere({ [raw('LOWER(status) =')]: 'paid' });
 // WHERE LOWER(status) = $1
 ```
 
+A `raw()` key is valid only in the process that created it. Do not store it or
+send it elsewhere; call `raw()` where the query is built. `buildAggregate`
+accepts `count`, `sum`, `avg`, `min` and `max` as `fn`; list any other function
+in its `allowFunctions` option.
+
 ### Schema Synchronization
 
 ```typescript

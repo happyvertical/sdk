@@ -2,6 +2,7 @@
  * Gmail adapter using Gmail API with OAuth2
  */
 
+import { randomUUID } from 'node:crypto';
 import type { OAuth2Client } from 'google-auth-library';
 import type { gmail_v1 } from 'googleapis';
 import { simpleParser } from 'mailparser';
@@ -16,8 +17,16 @@ import {
   SendError,
   TimeoutError,
 } from '../shared/errors';
+import {
+  formatAddress,
+  formatHeaderText,
+  formatMediaType,
+  formatMessageId,
+  formatParameter,
+} from '../shared/headers';
 import type {
   AdapterType,
+  EmailAddress,
   EmailClientCapabilities,
   EmailMessage,
   FetchOptions,
@@ -608,61 +617,55 @@ export class GmailAdapter extends BaseEmailClient {
     options?: SendOptions,
   ): string {
     const lines: string[] = [];
+    // Unique per message, so message content cannot match them
+    const mixedBoundary = `mixed-${randomUUID()}`;
+    const altBoundary = `alt-${randomUUID()}`;
     const hasAttachments =
       message.attachments && message.attachments.length > 0;
 
     // Headers
-    lines.push(`From: ${this.formatEmailAddress(message.from)}`);
-    lines.push(
-      `To: ${message.to.map((a) => this.formatEmailAddress(a)).join(', ')}`,
-    );
+    const { from, to, cc, replyTo } = this.readAddresses(message);
+    if (from) lines.push(`From: ${formatAddress(from)}`);
+    lines.push(`To: ${to.map(formatAddress).join(', ')}`);
+    if (cc.length > 0) lines.push(`Cc: ${cc.map(formatAddress).join(', ')}`);
+    if (replyTo) lines.push(`Reply-To: ${formatAddress(replyTo)}`);
 
-    if (message.cc && message.cc.length > 0) {
-      lines.push(
-        `Cc: ${message.cc.map((a) => this.formatEmailAddress(a)).join(', ')}`,
-      );
-    }
-
-    if (message.replyTo) {
-      lines.push(`Reply-To: ${this.formatEmailAddress(message.replyTo)}`);
-    }
-
-    lines.push(`Subject: ${message.subject}`);
+    lines.push(`Subject: ${formatHeaderText(message.subject)}`);
     lines.push(
       `Date: ${options?.date?.toUTCString() || new Date().toUTCString()}`,
     );
 
     if (options?.messageId) {
-      lines.push(`Message-ID: <${options.messageId}>`);
+      lines.push(`Message-ID: ${formatMessageId(options.messageId)}`);
     }
 
     lines.push('MIME-Version: 1.0');
 
     // If there are attachments, use multipart/mixed
     if (hasAttachments) {
-      lines.push('Content-Type: multipart/mixed; boundary="mixed-boundary"');
+      lines.push(`Content-Type: multipart/mixed; boundary="${mixedBoundary}"`);
       lines.push('');
-      lines.push('--mixed-boundary');
+      lines.push(`--${mixedBoundary}`);
 
       // Message body (text/html alternative)
       if (message.html) {
         lines.push(
-          'Content-Type: multipart/alternative; boundary="alt-boundary"',
+          `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
         );
         lines.push('');
-        lines.push('--alt-boundary');
+        lines.push(`--${altBoundary}`);
         lines.push('Content-Type: text/plain; charset="UTF-8"');
         lines.push('Content-Transfer-Encoding: 7bit');
         lines.push('');
         lines.push(message.text || '');
         lines.push('');
-        lines.push('--alt-boundary');
+        lines.push(`--${altBoundary}`);
         lines.push('Content-Type: text/html; charset="UTF-8"');
         lines.push('Content-Transfer-Encoding: 7bit');
         lines.push('');
         lines.push(message.html);
         lines.push('');
-        lines.push('--alt-boundary--');
+        lines.push(`--${altBoundary}--`);
       } else {
         lines.push('Content-Type: text/plain; charset="UTF-8"');
         lines.push('Content-Transfer-Encoding: 7bit');
@@ -674,16 +677,26 @@ export class GmailAdapter extends BaseEmailClient {
       if (message.attachments) {
         for (const attachment of message.attachments) {
           lines.push('');
-          lines.push('--mixed-boundary');
+          lines.push(`--${mixedBoundary}`);
+          const { filename, contentId } = attachment;
+          const contentType = formatMediaType(attachment.contentType);
+          const disposition =
+            attachment.contentDisposition === 'inline'
+              ? 'inline'
+              : 'attachment';
           lines.push(
-            `Content-Type: ${attachment.contentType}; name="${attachment.filename}"`,
+            filename
+              ? `Content-Type: ${contentType}; ${formatParameter('name', filename)}`
+              : `Content-Type: ${contentType}`,
           );
           lines.push('Content-Transfer-Encoding: base64');
           lines.push(
-            `Content-Disposition: ${attachment.contentDisposition || 'attachment'}; filename="${attachment.filename}"`,
+            filename
+              ? `Content-Disposition: ${disposition}; ${formatParameter('filename', filename)}`
+              : `Content-Disposition: ${disposition}`,
           );
-          if (attachment.contentId) {
-            lines.push(`Content-ID: <${attachment.contentId}>`);
+          if (contentId) {
+            lines.push(`Content-ID: ${formatMessageId(contentId)}`);
           }
           lines.push('');
 
@@ -698,27 +711,27 @@ export class GmailAdapter extends BaseEmailClient {
       }
 
       lines.push('');
-      lines.push('--mixed-boundary--');
+      lines.push(`--${mixedBoundary}--`);
     } else {
       // No attachments - simple message
       if (message.html) {
         lines.push(
-          'Content-Type: multipart/alternative; boundary="alt-boundary"',
+          `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
         );
         lines.push('');
-        lines.push('--alt-boundary');
+        lines.push(`--${altBoundary}`);
         lines.push('Content-Type: text/plain; charset="UTF-8"');
         lines.push('Content-Transfer-Encoding: 7bit');
         lines.push('');
         lines.push(message.text || '');
         lines.push('');
-        lines.push('--alt-boundary');
+        lines.push(`--${altBoundary}`);
         lines.push('Content-Type: text/html; charset="UTF-8"');
         lines.push('Content-Transfer-Encoding: 7bit');
         lines.push('');
         lines.push(message.html);
         lines.push('');
-        lines.push('--alt-boundary--');
+        lines.push(`--${altBoundary}--`);
       } else {
         lines.push('Content-Type: text/plain; charset="UTF-8"');
         lines.push('Content-Transfer-Encoding: 7bit');
@@ -728,13 +741,6 @@ export class GmailAdapter extends BaseEmailClient {
     }
 
     return lines.join('\r\n');
-  }
-
-  private formatEmailAddress(addr: { address: string; name?: string }): string {
-    if (addr.name) {
-      return `${addr.name} <${addr.address}>`;
-    }
-    return addr.address;
   }
 
   private buildGmailQuery(options?: FetchOptions): string {

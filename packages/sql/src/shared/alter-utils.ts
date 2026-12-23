@@ -5,6 +5,7 @@
  * handling column definitions, and creating indexes.
  */
 
+import { hideRawKeyTags } from './raw-key.js';
 import type { ColumnDefinitionWithName, IndexDefinition } from './types.js';
 
 /**
@@ -296,7 +297,7 @@ export function assertIntrospectionTableName(
 export function validateColumnName(columnName: string): void {
   if (typeof columnName !== 'string' || !isColumnIdentifier(columnName)) {
     throw new Error(
-      `Invalid column name: ${columnName}. Column names must be a plain identifier starting with a letter or underscore, or an explicitly double-quoted identifier.`,
+      `Invalid column name: ${hideRawKeyTags(String(columnName))}. Column names must be a plain identifier starting with a letter or underscore, or an explicitly double-quoted identifier.`,
     );
   }
 }
@@ -387,7 +388,7 @@ export function escapeQuotedIdentifier(
   const value = String(identifier);
   if (value.length === 0 || value.includes('\0')) {
     throw new Error(
-      `Invalid column name: ${JSON.stringify(value)}. Column names must be non-empty and must not contain a NUL byte.`,
+      `Invalid column name: ${JSON.stringify(hideRawKeyTags(value))}. Column names must be non-empty and must not contain a NUL byte.`,
     );
   }
   return value.replaceAll(quote, quote + quote);
@@ -462,7 +463,9 @@ export function identifierParts(
     !identifier ||
     identifier.includes('\0')
   ) {
-    throw new Error(`Invalid SQL identifier: ${identifier}`);
+    throw new Error(
+      `Invalid SQL identifier: ${hideRawKeyTags(String(identifier))}`,
+    );
   }
   const parts: Array<{ name: string; exact: boolean }> = [];
   let position = 0;

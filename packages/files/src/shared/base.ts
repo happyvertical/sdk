@@ -1,3 +1,4 @@
+import { trimSlashes } from './slashes';
 import {
   type BaseProviderOptions,
   type CacheOptions,
@@ -99,7 +100,7 @@ export abstract class BaseFilesystemProvider implements FilesystemInterface {
   private joinPaths(...paths: string[]): string {
     return paths
       .filter((p) => p && p.length > 0)
-      .map((p) => p.replace(/^\/+|\/+$/g, ''))
+      .map(trimSlashes)
       .join('/');
   }
 

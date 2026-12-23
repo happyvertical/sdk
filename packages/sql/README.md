@@ -1133,12 +1133,20 @@ buildWhere({
 });
 ```
 
-`raw()` asserts that the caller, not the request, authored that SQL — never
-build its argument from end-user input. It marks a key rather than sanitizing
-it: it stops an expression key being used by accident, but a caller that maps an
-entire attacker-controlled string into a key can still reach raw SQL, so keep
-validating at your own trust boundary. Enforcement is at runtime — `WhereClause`
-keys are plain `string`, so TypeScript will not flag an unmarked expression key.
+`raw()` asserts that the caller, not the request, authored that SQL, so never
+build its argument from end-user input. The key it returns carries a tag that
+only the current process can make, so data (a parsed request body, a stored
+document) cannot contain a key that turns other text into SQL. In practice:
+
+- Use the key in the process and thread that called `raw()`. Copying the object
+  there (spread, `Object.entries`, JSON) keeps it valid, and several installed
+  copies of this package accept each other's keys. Another process or worker
+  thread refuses it.
+- Do not store the key, send it to a client, or depend on its spelling.
+
+A plain key can still name any column, so check which columns a request may
+filter on. Enforcement is at runtime: `WhereClause` keys are plain `string`, so
+TypeScript will not flag an unmarked expression key.
 
 The same validation applies to every adapter method that takes a `where`
 (`get`, `list`, `update`, `delete`, `count`, `getOrInsert`), not just to
@@ -1176,16 +1184,49 @@ semantics for `where` and `having`, and maps time buckets per adapter:
 PostgreSQL, DuckDB, and JSON use `date_trunc(...)`; SQLite uses portable
 `strftime(...)`/`date(...)` expressions.
 
+#### Aggregate functions
+
+`fn` accepts `count`, `sum`, `avg`, `min` and `max`. To use another function,
+list it in the options argument, in code:
+
+```typescript
+buildAggregate(
+  { from: 'orders', select: [{ fn: 'median', column: 'total', as: 'mid' }] },
+  1,
+  'duckdb',
+  { allowFunctions: ['median'] },
+);
+```
+
+A listed function takes one column, and cannot take an `expr` or a `filter`.
+The list is not part of the spec, so a stored or submitted spec cannot extend
+it. Time buckets and expression nodes keep using their own fixed functions.
+
+No string in a spec is emitted as SQL text, except a `raw()` key that your code
+put in `where` or `having`. The spec still chooses the tables and columns that
+are read: authorize those, and add tenant conditions, before building a spec
+that came from a request or a stored document.
+
+#### Upgrading: `raw()` keys and aggregate functions
+
+These changes ship together:
+
+- **`raw()` keys are valid only in the process that made them.** Code that calls
+  `raw()` where it builds the query needs no change. If you stored or sent a
+  `where` object containing one, or wrote the marker prefix by hand, call
+  `raw()` in the process that runs the query instead.
+  If a process loads several copies of this package, upgrade all of them
+  together: a key made by a copy from before this change is refused by a newer
+  one, and the other way round.
+- **`buildAggregate` rejects other aggregate functions.** Add each one you use to
+  `allowFunctions`, as above.
+
 #### Joins, row expressions and filtered aggregates
 
 A spec can join tables, aggregate a computed value, and count or sum only the
 rows a predicate holds for. All three are structured data (never SQL text):
 identifiers are validated, strings and dates are bound, and an aggregate that
 takes an `expr` or `filter` must be `count`, `sum`, `avg`, `min` or `max`.
-Other parts of an `AggregateSpec` predate this and are not hardened for
-untrusted input: `fn` is free-form for a plain column, and `raw()` keys in
-`where`/`having` use a string prefix that JSON can forge. Validate specs built
-from untrusted input before passing them in.
 
 ```typescript
 const aggregate = buildAggregate(

@@ -33,6 +33,7 @@ import {
   createHandleProvenance,
   type TransactionScopeKind,
 } from './shared/handle-provenance';
+import { describeWhere } from './shared/raw-key';
 import { redactDatabaseUrl } from './shared/redact-database-url';
 import { getCachedSqliteDatabase } from './shared/sqlite-connection-cache';
 import {
@@ -2121,7 +2122,7 @@ async function createDatabase(
       if (!inserted) {
         throw new DatabaseError('Failed to insert and retrieve record', {
           table,
-          where,
+          where: describeWhere(where),
           data,
         });
       }
@@ -2163,7 +2164,7 @@ async function createDatabase(
       } catch (e) {
         throw new DatabaseError('Failed to delete records from table', {
           table,
-          where,
+          where: describeWhere(where),
           originalError: e,
         });
       }
@@ -2209,7 +2210,7 @@ async function createDatabase(
         if (e instanceof DatabaseError) throw e;
         throw new DatabaseError('Failed to count records in table', {
           table,
-          where,
+          where: describeWhere(where),
           originalError: e,
         });
       }

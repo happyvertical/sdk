@@ -12,6 +12,7 @@ import {
   SendError,
   TimeoutError,
 } from '../shared/errors';
+import { toMailerAddress, toMailerText } from '../shared/headers';
 import type {
   AdapterType,
   EmailClientCapabilities,
@@ -89,20 +90,20 @@ export class SMTPAdapter extends BaseEmailClient {
     // Validate message before sending
     this.validateMessage(message);
 
+    const { from, to, cc, bcc, replyTo } = this.readAddresses(message);
+
     try {
       // Build mail options - cast to any due to nodemailer's incomplete type definitions
       // biome-ignore lint/suspicious/noExplicitAny: nodemailer SendMailOptions doesn't include all properties we use
       const mailOptions: any = {
-        from: this.formatEmailAddress(message.from),
-        to: message.to.map((addr) => this.formatEmailAddress(addr)),
-        cc: message.cc?.map((addr) => this.formatEmailAddress(addr)),
-        bcc: message.bcc?.map((addr) => this.formatEmailAddress(addr)),
-        subject: message.subject,
+        from: from && toMailerAddress(from),
+        to: to.map(toMailerAddress),
+        cc: cc.map(toMailerAddress),
+        bcc: bcc.map(toMailerAddress),
+        subject: toMailerText(message.subject),
         text: message.text,
         html: message.html,
-        replyTo: message.replyTo
-          ? this.formatEmailAddress(message.replyTo)
-          : undefined,
+        replyTo: replyTo && toMailerAddress(replyTo),
         inReplyTo: message.inReplyTo,
         references: message.references,
         attachments: message.attachments?.map((att) => ({
@@ -147,18 +148,6 @@ export class SMTPAdapter extends BaseEmailClient {
     } catch (error) {
       throw this.mapSMTPError(error);
     }
-  }
-
-  /**
-   * Format email address for Nodemailer
-   */
-  private formatEmailAddress(addr: { address: string; name?: string }): string {
-    if (addr.name) {
-      // Escape quotes in name
-      const name = addr.name.replace(/"/g, '\\"');
-      return `"${name}" <${addr.address}>`;
-    }
-    return addr.address;
   }
 
   /**

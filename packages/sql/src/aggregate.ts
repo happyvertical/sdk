@@ -29,6 +29,11 @@ export type AggregateTimeBucketUnit =
   | 'quarter'
   | 'year';
 
+/**
+ * An aggregate function name. `count`, `sum`, `avg`, `min` and `max` are always
+ * accepted; any other name must be listed in
+ * {@link BuildAggregateOptions.allowFunctions}.
+ */
 export type AggregateFunction =
   | 'count'
   | 'sum'
@@ -81,12 +86,33 @@ export interface AggregateSpec {
   offset?: number;
 }
 
+/** Options for {@link buildAggregate}, set by the calling code. */
+export interface BuildAggregateOptions extends IdentifierOptions {
+  /**
+   * Function names `fn` may use besides `count`, `sum`, `avg`, `min` and `max`,
+   * for example `['median']`. Case is ignored; a schema-qualified name must be
+   * listed as it is used (`'stats.p95'`). Each is called with one column, and
+   * cannot take an `expr` or a `filter`.
+   *
+   * A spec can only call what is listed here. Write the list in code; never
+   * take it from the same source as the spec.
+   */
+  allowFunctions?: readonly string[];
+}
+
 export interface AggregateBuildResult {
   sql: string;
   values: any[];
 }
 
-const EXPRESSION_AGGREGATES = new Set(['count', 'sum', 'avg', 'min', 'max']);
+const STANDARD_AGGREGATES: ReadonlySet<string> = new Set([
+  'count',
+  'sum',
+  'avg',
+  'min',
+  'max',
+]);
+const FUNCTION_NAME = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 const VALID_DIRECTIONS = new Set(['ASC', 'DESC']);
 const VALID_BUCKET_UNITS = new Set<AggregateTimeBucketUnit>([
   'minute',
@@ -171,6 +197,27 @@ interface BuildState {
   /** Table names and aliases a qualified column may name; undefined without joins. */
   scope: Set<string> | undefined;
   options: IdentifierOptions;
+  /** Lower-case names the caller allows besides the standard aggregates. */
+  allowedFunctions: ReadonlySet<string>;
+}
+
+function readAllowedFunctions(
+  allowFunctions: readonly string[] | undefined,
+): ReadonlySet<string> {
+  if (allowFunctions === undefined) return new Set();
+  if (!Array.isArray(allowFunctions)) {
+    throw new Error('allowFunctions must be an array of function names');
+  }
+  return new Set(
+    allowFunctions.map((name: unknown) => {
+      if (typeof name !== 'string' || !FUNCTION_NAME.test(name)) {
+        throw new Error(
+          'allowFunctions must contain only plain function names',
+        );
+      }
+      return name.toLowerCase();
+    }),
+  );
 }
 
 function checkColumn(state: BuildState, column: string): string {
@@ -199,23 +246,31 @@ function aggregateExpression(
   expr: Extract<AggregateSelectExpr, { fn: AggregateFunction }>,
   state: BuildState,
 ): string {
-  const normalizedFn = String(expr.fn).toLowerCase();
-  const functionName = String(expr.fn);
-  if (!/^[a-zA-Z0-9_.]+$/.test(functionName))
-    throw new Error(`Invalid SQL identifier: ${functionName}`);
-  const fn = functionName.toUpperCase();
-  if (expr.column !== undefined && expr.expr !== undefined) {
-    throw new Error(`Aggregate ${expr.fn} takes a column or an expr, not both`);
-  }
-  // `fn` is free-form for plain columns (existing behaviour), but an expression
-  // or filter can feed it bound values, so it must be a real aggregate there.
+  // Read once: the name checked is the name rendered.
+  const requested: unknown = expr.fn;
+  const name =
+    typeof requested === 'string' && FUNCTION_NAME.test(requested)
+      ? requested.toLowerCase()
+      : undefined;
+  const standard = name !== undefined && STANDARD_AGGREGATES.has(name);
+  // An expression or filter can feed bound values to the function, so it must
+  // be a standard aggregate there.
   if (
-    (expr.expr !== undefined || expr.filter !== undefined) &&
-    !EXPRESSION_AGGREGATES.has(normalizedFn)
+    name !== undefined &&
+    !standard &&
+    (expr.expr !== undefined || expr.filter !== undefined)
   ) {
     throw new Error(
-      `Aggregate ${expr.fn} cannot take an expr or filter; use count, sum, avg, min or max`,
+      `Aggregate ${name} cannot take an expr or filter; use count, sum, avg, min or max`,
     );
+  }
+  if (name === undefined || !(standard || state.allowedFunctions.has(name))) {
+    throw new Error(
+      `Unsupported aggregate function${name ? `: ${name}` : ''}. Use count, sum, avg, min or max, or list the function in the allowFunctions option.`,
+    );
+  }
+  if (expr.column !== undefined && expr.expr !== undefined) {
+    throw new Error(`Aggregate ${name} takes a column or an expr, not both`);
   }
   const hasArgument = Boolean(expr.column) || expr.expr !== undefined;
   // Rendered first so a filter's parameters are numbered before the argument's.
@@ -224,14 +279,14 @@ function aggregateExpression(
       ? renderExpression(state, expr.filter)
       : undefined;
 
-  if (normalizedFn === 'count' && !hasArgument) {
+  if (name === 'count' && !hasArgument) {
     if (expr.distinct) {
-      throw new Error(`Aggregate ${expr.fn} with distinct requires a column`);
+      throw new Error(`Aggregate ${name} with distinct requires a column`);
     }
     return filter ? `COUNT(CASE WHEN ${filter} THEN 1 END)` : 'COUNT(*)';
   }
   if (!hasArgument) {
-    throw new Error(`Aggregate ${expr.fn} requires a column`);
+    throw new Error(`Aggregate ${name} requires a column`);
   }
   const argument =
     expr.expr !== undefined
@@ -241,7 +296,7 @@ function aggregateExpression(
   // CASE WHEN rather than FILTER (WHERE ...): it means the same on every
   // dialect and every SQLite version.
   const inner = filter ? `CASE WHEN ${filter} THEN ${argument} END` : argument;
-  return `${fn}(${distinct}${inner})`;
+  return `${name.toUpperCase()}(${distinct}${inner})`;
 }
 
 function selectExpression(
@@ -438,12 +493,29 @@ function joinSql(state: BuildState, joins: AggregateJoin[]): string[] {
   });
 }
 
+/**
+ * Builds a parameterized aggregate query from a structured spec.
+ *
+ * No string in the spec is emitted as SQL text, except a {@link raw} key in
+ * `where` or `having`, which cannot be written in data. The spec still chooses
+ * which tables and columns are read: authorize those, and add tenant
+ * conditions, before building a spec that came from a request or a stored
+ * document.
+ *
+ * @param spec - What to select, join, filter, group and order
+ * @param startIndex - First parameter number (default: 1)
+ * @param adapterType - Dialect to render (default: SQLite)
+ * @param buildOptions - Identifier quoting, and any non-standard functions the
+ *   calling code allows
+ * @throws If a name, operator or function in the spec is not accepted
+ */
 export function buildAggregate(
   spec: AggregateSpec,
   startIndex = 1,
   adapterType?: SqlAdapterType,
-  options: IdentifierOptions = {},
+  buildOptions: BuildAggregateOptions = {},
 ): AggregateBuildResult {
+  const { allowFunctions, ...options } = buildOptions;
   const from = validateSqlIdentifier(spec.from);
   if (spec.select.length === 0) {
     throw new Error(
@@ -476,6 +548,7 @@ export function buildAggregate(
     renderName: (name) => renderIdentifier(name, adapterType, options),
     scope: buildScope(fromAlias, joins, from),
     options,
+    allowedFunctions: readAllowedFunctions(allowFunctions),
   };
   ctx.onColumn = (column) => {
     checkColumn(state, column);

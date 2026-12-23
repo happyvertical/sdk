@@ -382,6 +382,26 @@ describe('inspectZipManifest', () => {
     expect(error.entryPath).toBe(name);
   });
 
+  it.each([
+    'CON .txt',
+    'dir/nul   .txt',
+  ])('ignores spaces before the extension of %j', (name) => {
+    const error = inspectError(buildZip([{ name }]));
+
+    expect((error as UnsafeZipEntryError).reason).toBe('windows-reserved-path');
+  });
+
+  it('inspects many names with long runs of spaces quickly', () => {
+    const zip = buildZip(
+      Array.from({ length: 5000 }, (_, index) => ({
+        name: `${' '.repeat(1000)}${index}`,
+      })),
+    );
+    const started = performance.now();
+    expect(inspectZipManifest(zip).entries).toHaveLength(5000);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it('allows names that only resemble Windows device names', () => {
     const manifest = inspectZipManifest(
       buildZip([

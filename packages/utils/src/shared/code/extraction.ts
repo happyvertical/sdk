@@ -6,6 +6,84 @@
  */
 
 /**
+ * Yields the raw content of each fenced code block in order.
+ *
+ * Opening and closing fences are found separately, so text with many unclosed
+ * fences is not searched again for each of them.
+ */
+function* codeBlocks(text: string, language?: string): Generator<string> {
+  const langPattern = language ? `${language}\\s*` : '(?:\\w+\\s*)?';
+  const opening = new RegExp(`\`\`\`${langPattern}\\r?\\n`, 'gi');
+  const closing = /\r?\n```/g;
+  let hasClosing = true;
+
+  for (let open = opening.exec(text); open; open = opening.exec(text)) {
+    const start = open.index + open[0].length;
+    closing.lastIndex = start;
+    const close = hasClosing ? closing.exec(text) : null;
+
+    if (close) {
+      yield text.slice(start, close.index);
+      opening.lastIndex = close.index + close[0].length;
+      continue;
+    }
+
+    hasClosing = false;
+    // The line break that ended the opening fence may itself start the closing
+    // one, leaving only whitespace in between
+    if (text.startsWith('```', start)) {
+      const fence = open[0].replace(/\r?\n$/, '');
+      const lineBreak = fence.lastIndexOf('\n');
+      if (lineBreak !== -1) {
+        yield fence.slice(lineBreak + 1);
+        return;
+      }
+    }
+    opening.lastIndex = open.index + 1;
+  }
+}
+
+/** The text from the first `open` to the last `close`, both included */
+function outermost(
+  text: string,
+  open: string,
+  close: string,
+): string | undefined {
+  const start = text.indexOf(open);
+  const end = text.lastIndexOf(close);
+  return start !== -1 && end > start ? text.slice(start, end + 1) : undefined;
+}
+
+/**
+ * Finds the first `head` whose parameter list is closed by a `)` directly
+ * followed by `tail`. `head` ends with the opening parenthesis.
+ */
+function findFunction(
+  code: string,
+  head: string,
+  tail: string,
+): { start: number; end: number } | null {
+  const headRegex = new RegExp(head, 'gi');
+  const tailRegex = new RegExp(tail, 'y');
+  let close = -1;
+  let end = -1;
+
+  for (let match = headRegex.exec(code); match; match = headRegex.exec(code)) {
+    const params = match.index + match[0].length;
+    // Many heads can share one `)`, so its tail is only checked once
+    if (close < params) {
+      close = code.indexOf(')', params);
+      if (close === -1) return null;
+      tailRegex.lastIndex = close + 1;
+      end = tailRegex.test(code) ? tailRegex.lastIndex : -1;
+    }
+    if (end !== -1) return { start: match.index, end };
+    headRegex.lastIndex = match.index + 1;
+  }
+  return null;
+}
+
+/**
  * Extracts a code block from markdown-formatted text
  *
  * @param text - The text containing markdown code blocks
@@ -30,16 +108,9 @@ export function extractCodeBlock(text: string, language?: string): string {
     return '';
   }
 
-  // Build regex pattern based on language
-  const langPattern = language ? `${language}\\s*` : '(?:\\w+\\s*)?';
-  const codeBlockRegex = new RegExp(
-    `\`\`\`${langPattern}\\r?\\n([\\s\\S]*?)\\r?\\n\`\`\``,
-    'i',
-  );
-
-  const match = text.match(codeBlockRegex);
-  if (match?.[1]) {
-    return match[1].trim();
+  const [block] = codeBlocks(text, language);
+  if (block) {
+    return block.trim();
   }
 
   // If no markdown code block found, check for inline code
@@ -87,18 +158,9 @@ export function extractJSON<T = any>(text: string): T {
 
   // If still no code block, try to find JSON in the raw text
   if (!jsonText) {
-    // Look for JSON object or array patterns
-    const jsonObjectMatch = text.match(/\{[\s\S]*\}/);
-    const jsonArrayMatch = text.match(/\[[\s\S]*\]/);
-
-    if (jsonObjectMatch) {
-      jsonText = jsonObjectMatch[0];
-    } else if (jsonArrayMatch) {
-      jsonText = jsonArrayMatch[0];
-    } else {
-      // Last resort: use the whole text
-      jsonText = text.trim();
-    }
+    // Look for a JSON object, then an array, then use the whole text
+    jsonText =
+      outermost(text, '{', '}') ?? outermost(text, '[', ']') ?? text.trim();
   }
 
   try {
@@ -139,22 +201,9 @@ export function extractAllCodeBlocks(
     return [];
   }
 
-  const langPattern = language ? `${language}\\s*` : '(?:\\w+\\s*)?';
-  const codeBlockRegex = new RegExp(
-    `\`\`\`${langPattern}\\r?\\n([\\s\\S]*?)\\r?\\n\`\`\``,
-    'gi',
-  );
-
-  const blocks: string[] = [];
-  const matches = text.matchAll(codeBlockRegex);
-
-  for (const match of matches) {
-    if (match[1]) {
-      blocks.push(match[1].trim());
-    }
-  }
-
-  return blocks;
+  return [...codeBlocks(text, language)]
+    .filter(Boolean)
+    .map((block) => block.trim());
 }
 
 /**
@@ -184,49 +233,31 @@ export function extractFunctionDefinition(
   }
 
   // Patterns to find the start of function definitions
+  const name = functionName;
+  const declaration = `(?:const|let|var)\\s+${name}\\s*=\\s*`;
   const patterns = [
     // function foo() { ... }
-    {
-      regex: new RegExp(
-        `function\\s+${functionName}\\s*\\([^)]*\\)\\s*\\{`,
-        'i',
-      ),
-      hasBraces: true,
-    },
+    { head: `function\\s+${name}\\s*\\(`, tail: '\\s*\\{', hasBraces: true },
     // const foo = function() { ... }
     {
-      regex: new RegExp(
-        `(?:const|let|var)\\s+${functionName}\\s*=\\s*function\\s*\\([^)]*\\)\\s*\\{`,
-        'i',
-      ),
+      head: `${declaration}function\\s*\\(`,
+      tail: '\\s*\\{',
       hasBraces: true,
     },
     // const foo = () => { ... }
-    {
-      regex: new RegExp(
-        `(?:const|let|var)\\s+${functionName}\\s*=\\s*\\([^)]*\\)\\s*=>\\s*\\{`,
-        'i',
-      ),
-      hasBraces: true,
-    },
+    { head: `${declaration}\\(`, tail: '\\s*=>\\s*\\{', hasBraces: true },
     // const foo = () => ... (no braces)
-    {
-      regex: new RegExp(
-        `(?:const|let|var)\\s+${functionName}\\s*=\\s*\\([^)]*\\)\\s*=>\\s*[^;]+;?`,
-        'i',
-      ),
-      hasBraces: false,
-    },
+    { head: `${declaration}\\(`, tail: '\\s*=>\\s*[^;]+;?', hasBraces: false },
   ];
 
-  for (const { regex, hasBraces } of patterns) {
-    const match = code.match(regex);
-    if (match && match.index !== undefined) {
-      const startIdx = match.index;
+  for (const { head, tail, hasBraces } of patterns) {
+    const match = findFunction(code, head, tail);
+    if (match) {
+      const startIdx = match.start;
 
       // For arrow functions without braces, return the match directly
       if (!hasBraces) {
-        return match[0].trim();
+        return code.slice(startIdx, match.end).trim();
       }
 
       // For functions with braces, extract the full body using brace counting

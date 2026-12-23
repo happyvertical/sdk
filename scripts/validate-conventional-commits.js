@@ -7,7 +7,7 @@
  * and can be used in pre-commit hooks or CI/CD pipelines.
  */
 
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 
 const CONVENTIONAL_COMMIT_TYPES = [
   'feat', // New feature
@@ -57,9 +57,11 @@ function validateMessage(message) {
 
 function getCommits(range = 'HEAD~1..HEAD') {
   try {
-    const output = execSync(`git log --pretty=format:"%H|%s" ${range}`, {
-      encoding: 'utf8',
-    });
+    const output = execFileSync(
+      'git',
+      ['log', '--pretty=format:%H|%s', '--end-of-options', range],
+      { encoding: 'utf8' },
+    );
     return output
       .trim()
       .split('\n')
@@ -69,8 +71,9 @@ function getCommits(range = 'HEAD~1..HEAD') {
       })
       .filter((commit) => commit.hash && commit.message);
   } catch (error) {
+    // Nothing was checked, so this must not look like a pass
     console.error('Error getting commits:', error.message);
-    return [];
+    process.exit(1);
   }
 }
 
@@ -156,4 +159,4 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   main();
 }
 
-export { validateCommit, getCommits, CONVENTIONAL_COMMIT_TYPES };
+export { CONVENTIONAL_COMMIT_TYPES, getCommits, validateCommit };

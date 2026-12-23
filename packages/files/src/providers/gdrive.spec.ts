@@ -551,6 +551,24 @@ describe('GoogleDriveProvider', () => {
     });
   });
 
+  describe('path queries', () => {
+    it.each([
+      ['report.txt', 'report.txt'],
+      ["it's.txt", "it\\'s.txt"],
+      ['dir\\file', 'dir\\\\file'],
+      ['ends with \\', 'ends with \\\\'],
+      ["\\' or name != '", "\\\\\\' or name != \\'"],
+    ])('looks up %j as one quoted name', async (name, quoted) => {
+      mockFilesList.mockResolvedValue({ data: { files: [] } });
+
+      await expect(provider.exists(name)).resolves.toBe(false);
+      expect(mockFilesList.mock.calls[0][0].q).toMatch(/^'[\w-]+' in parents/);
+      expect(mockFilesList.mock.calls[0][0].q).toContain(
+        ` and name = '${quoted}' and trashed = false`,
+      );
+    });
+  });
+
   // -------------------------------------------------------------------------
   // Path cache
   // -------------------------------------------------------------------------

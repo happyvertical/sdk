@@ -19,6 +19,7 @@ import {
   createHandleProvenance,
   type TransactionScopeKind,
 } from './shared/handle-provenance.js';
+import { describeWhere } from './shared/raw-key.js';
 import { getCachedSqliteDatabase } from './shared/sqlite-connection-cache.js';
 import {
   createSqliteReopenOptions,
@@ -743,7 +744,7 @@ function createVectorCapabilities(
         throw new DatabaseError('Failed to upsert SQLite vector', {
           table,
           column,
-          where,
+          where: describeWhere(where),
           originalError: formatDbError(error),
         });
       }
@@ -1266,7 +1267,7 @@ async function createNativeSqliteDatabase(
       if (!inserted) {
         throw new DatabaseError('Failed to insert and retrieve record', {
           table,
-          where,
+          where: describeWhere(where),
           data,
         });
       }
@@ -1296,7 +1297,7 @@ async function createNativeSqliteDatabase(
       } catch (error) {
         throw new DatabaseError('Failed to delete records from table', {
           table,
-          where,
+          where: describeWhere(where),
           originalError: formatDbError(error),
         });
       }
