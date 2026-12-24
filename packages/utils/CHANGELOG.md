@@ -1,5 +1,13 @@
 # @happyvertical/utils
 
+## 0.126.5
+
+### Patch Changes
+
+- ### Bug Fixes
+
+  - open local SQLite paths on Windows (#1681) (sql)
+
 ## 0.126.4
 
 ### Patch Changes
