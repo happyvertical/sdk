@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename, dirname, join, resolve, win32 } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { SqliteOptions } from '../sqlite';
 import { type DatabaseEngine, ReopenNotSupportedError } from './types';
 
@@ -34,6 +34,22 @@ export function localSqliteFilePath(url: string): string | undefined {
     return undefined;
   }
   return resolve(url);
+}
+
+/**
+ * The `file:` URL that makes LibSQL open the plain local path `path`.
+ *
+ * A Windows path needs a real file URL (`file:///C:/...`): in `file://C:\...`
+ * the drive is read as a host and refused. Elsewhere the resolved path follows
+ * `file://` as it is, so existing databases keep opening the same file.
+ */
+export function libsqlFileUrl(
+  path: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  return platform === 'win32'
+    ? pathToFileURL(win32.resolve(path), { windows: true }).href
+    : `file://${resolve(path)}`;
 }
 
 /** Resolved real path; falls back to the real parent when the file is new. */
