@@ -39,6 +39,7 @@ import { redactDatabaseUrl } from './shared/redact-database-url';
 import { getCachedSqliteDatabase } from './shared/sqlite-connection-cache';
 import {
   createSqliteReopenOptions,
+  libsqlFileUrl,
   remoteSqliteUrl,
   trackSqliteFile,
 } from './shared/sqlite-engine';
@@ -1081,7 +1082,7 @@ async function createLibSQLClient(
 ): Promise<SqliteClientLike> {
   const { url = ':memory:', authToken, encryptionKey } = options;
 
-  // Normalize URLs: add file:// prefix for local paths
+  // LibSQL takes URLs only, so a local path becomes a file URL.
   let libsqlUrl = url;
   const remoteUrl = remoteLibSqlUrl(url);
   if (remoteUrl) {
@@ -1103,11 +1104,7 @@ async function createLibSQLClient(
     }
   }
   if (url !== ':memory:' && !remoteUrl && !url.startsWith('file:')) {
-    // Local file path - resolve to absolute and add file:// prefix
-    const { resolve } = await import('node:path');
-    const absolutePath = resolve(url);
-    // Use file:// format (file URL scheme with authority component omitted)
-    libsqlUrl = `file://${absolutePath}`;
+    libsqlUrl = libsqlFileUrl(url);
   }
 
   try {
