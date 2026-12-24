@@ -47,6 +47,7 @@ import type {
 import {
   AnalyticsError,
   AuthenticationError,
+  NotSupportedError,
   PropertyNotFoundError,
   QuotaExceededError,
   RateLimitError,
@@ -723,6 +724,9 @@ export class GA4Provider implements AnalyticsInterface {
     propertyId: string,
     options: ReportOptions,
   ): Promise<ReportResult> {
+    if (options.segment) {
+      throw new NotSupportedError('runReport segment', 'ga4');
+    }
     await this.ensureClients();
 
     try {
@@ -804,6 +808,9 @@ export class GA4Provider implements AnalyticsInterface {
     propertyId: string,
     options?: RealtimeReportOptions,
   ): Promise<ReportResult> {
+    if (options?.segment) {
+      throw new NotSupportedError('runRealtimeReport segment', 'ga4');
+    }
     await this.ensureClients();
 
     try {
