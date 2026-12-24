@@ -316,6 +316,9 @@ export class PlausibleProvider implements AnalyticsInterface {
     propertyId: string,
     options: ReportOptions,
   ): Promise<ReportResult> {
+    if (options.segment) {
+      throw new NotSupportedError('runReport segment', 'plausible');
+    }
     const siteId = propertyId;
     const dateRange = options.dateRanges[0];
 
@@ -399,8 +402,11 @@ export class PlausibleProvider implements AnalyticsInterface {
 
   async runRealtimeReport(
     propertyId: string,
-    _options?: RealtimeReportOptions,
+    options?: RealtimeReportOptions,
   ): Promise<ReportResult> {
+    if (options?.segment) {
+      throw new NotSupportedError('runRealtimeReport segment', 'plausible');
+    }
     // Use the legacy v1 realtime endpoint
     interface PlausibleRealtimeResponse {
       visitors: number;

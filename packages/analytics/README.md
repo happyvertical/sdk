@@ -41,6 +41,13 @@ Unknown devices and places are `(not set)`. Matomo's location quality depends on
 the installation: without a geolocation database it guesses the country from the
 browser language, and IP anonymisation can blur regions and cities.
 
+`segment` on `runReport` and `runRealtimeReport` limits a Matomo report to matching
+visits, written as a Matomo segment expression (`;` is and, `,` is or). Matomo
+computes a new segment on demand unless the installation turns that off, so the
+first report can be slow. Two traps: `browserName` only takes exact names (a
+"contains" match becomes "unknown browser"), so match `browserCode`; and visits
+without a value count as matching `!=`. GA4 and Plausible reject `segment`.
+
 Run package validation with `pnpm --filter @happyvertical/analytics test` and
 `pnpm exec turbo run build --filter=@happyvertical/analytics`.
 

@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { NotSupportedError, PropertyNotFoundError } from '../types';
+import { GA4Provider } from './ga4';
 import { MatomoProvider } from './matomo';
+import { PlausibleProvider } from './plausible';
 
 function buildProvider() {
   return new MatomoProvider({
@@ -619,5 +621,86 @@ describe('MatomoProvider.runRealtimeReport', () => {
         metricValues: [{ value: '2' }],
       },
     ]);
+  });
+});
+
+describe('report segments', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const segment = 'resolution!=800x600;browserCode!=HC';
+  const week = [{ startDate: '7daysAgo', endDate: 'today' }];
+  const sessions = [{ name: 'sessions' }];
+
+  it.each([
+    [['date']],
+    [['pagePath']],
+    [['sessionDefaultChannelGroup']],
+    [['sessionSource', 'sessionMedium']],
+    [['landingPage']],
+    [['exitPage']],
+    [['deviceCategory']],
+    [['city', 'region', 'country']],
+  ])('limits the %j report to the segment', async (names) => {
+    const calls = setFetchMock(() => jsonResponse([]));
+    const dimensions = names.map((name) => ({ name }));
+    const provider = buildProvider();
+
+    await provider.runReport('7', {
+      dateRanges: week,
+      dimensions,
+      metrics: sessions,
+      segment,
+    });
+    await provider.runReport('7', {
+      dateRanges: week,
+      dimensions,
+      metrics: sessions,
+    });
+
+    expect(calls.map(({ body }) => body.get('segment'))).toEqual([
+      segment,
+      null,
+    ]);
+  });
+
+  it('limits both realtime reports to the segment', async () => {
+    const calls = setFetchMock(() => jsonResponse([]));
+
+    await buildProvider().runRealtimeReport('7', { segment });
+    await buildProvider().runRealtimeReport('7', {
+      dimensions: [{ name: 'unifiedPagePathScreen' }],
+      segment,
+    });
+
+    expect(
+      calls.map(({ body }) => [body.get('method'), body.get('segment')]),
+    ).toEqual([
+      ['Live.getCounters', segment],
+      ['Live.getLastVisitsDetails', segment],
+    ]);
+  });
+
+  it('is refused by providers that cannot apply it', async () => {
+    const calls = setFetchMock(() => jsonResponse({}));
+    const providers = [
+      new GA4Provider({ type: 'ga4' }),
+      new PlausibleProvider({ type: 'plausible', apiKey: 'key' }),
+    ];
+
+    for (const provider of providers) {
+      await expect(
+        provider.runReport('7', {
+          dateRanges: week,
+          metrics: sessions,
+          segment,
+        }),
+      ).rejects.toBeInstanceOf(NotSupportedError);
+      await expect(
+        provider.runRealtimeReport('7', { segment }),
+      ).rejects.toBeInstanceOf(NotSupportedError);
+    }
+    expect(calls).toHaveLength(0);
   });
 });

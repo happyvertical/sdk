@@ -586,6 +586,12 @@ export interface ReportOptions {
   keepEmptyRows?: boolean;
   /** Whether to return property quota information */
   returnPropertyQuota?: boolean;
+  /**
+   * Count only the visits matching this provider filter expression. For Matomo:
+   * a segment such as `resolution!=800x600;browserCode!=HC`. Providers without
+   * segments reject it with a `NotSupportedError`.
+   */
+  segment?: string;
 }
 
 /**
@@ -604,6 +610,8 @@ export interface RealtimeReportOptions {
   limit?: number;
   /** Minute ranges to query */
   minuteRanges?: MinuteRange[];
+  /** Count only matching visits, as in {@link ReportOptions.segment}. */
+  segment?: string;
 }
 
 /**

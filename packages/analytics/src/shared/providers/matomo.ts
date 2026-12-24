@@ -360,6 +360,7 @@ export class MatomoProvider implements AnalyticsInterface {
       idSite: propertyId,
       period: method === 'VisitsSummary.get' ? 'day' : query.period,
       date: query.date,
+      segment: options.segment,
       filter_limit: options.limit,
       filter_offset: options.offset,
       // Entry and exit rows also carry page columns; rank by the visits that
@@ -411,6 +412,7 @@ export class MatomoProvider implements AnalyticsInterface {
           date: 'today',
           filter_limit: limit,
           lastMinutes,
+          segment: options.segment,
         },
       );
       const rows = realtimePageRows(response, dimensions, metrics, limit);
@@ -432,6 +434,7 @@ export class MatomoProvider implements AnalyticsInterface {
       {
         idSite: propertyId,
         lastMinutes,
+        segment: options.segment,
       },
     );
     const counters = firstRecord(response);
