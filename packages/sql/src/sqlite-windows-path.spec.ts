@@ -35,6 +35,16 @@ describe('local SQLite paths on Windows (#1680)', () => {
     expect(libsqlFileUrl(path, 'win32')).toBe(url);
   });
 
+  it.each([
+    '\\\\localhost\\share\\app.db',
+    '\\\\server\\share\\app.db',
+    '\\\\?\\C:\\data\\app.db',
+  ])('refuses %s instead of opening another file', (path) => {
+    expect(() => libsqlFileUrl(path, 'win32')).toThrow(
+      'network and device paths are not supported',
+    );
+  });
+
   it('gives LibSQL that URL when a database opens by path', async () => {
     Object.defineProperty(process, 'platform', { value: 'win32' });
     // Stop at the driver: this machine may not have a C: drive.
