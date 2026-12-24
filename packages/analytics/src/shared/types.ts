@@ -588,8 +588,10 @@ export interface ReportOptions {
   returnPropertyQuota?: boolean;
   /**
    * Count only the visits matching this provider filter expression. For Matomo:
-   * a segment such as `resolution!=800x600;browserCode!=HC`. Providers without
-   * segments reject it with a `NotSupportedError`.
+   * a segment such as `resolution!=800x600;browserCode!=HC`. It is sent unchanged,
+   * and Matomo URL-decodes values itself, so a literal `+` or `%` in a value is
+   * not matched reliably. Providers without segments reject this option with a
+   * `NotSupportedError`.
    */
   segment?: string;
 }

@@ -46,7 +46,9 @@ visits, written as a Matomo segment expression (`;` is and, `,` is or). Matomo
 computes a new segment on demand unless the installation turns that off, so the
 first report can be slow. Two traps: `browserName` only takes exact names (a
 "contains" match becomes "unknown browser"), so match `browserCode`; and visits
-without a value count as matching `!=`. GA4 and Plausible reject `segment`.
+without a value count as matching `!=`. The
+expression is sent unchanged and Matomo URL-decodes values more than once, so do
+not rely on matching a literal `+` or `%`. GA4 and Plausible reject `segment`.
 
 Run package validation with `pnpm --filter @happyvertical/analytics test` and
 `pnpm exec turbo run build --filter=@happyvertical/analytics`.
