@@ -1,5 +1,13 @@
 # @happyvertical/encryption
 
+## 0.126.4
+
+### Patch Changes
+
+- Updated dependencies
+  - @happyvertical/utils@0.126.4
+  - @happyvertical/logger@0.126.4
+
 ## 0.126.3
 
 ### Patch Changes

@@ -1,5 +1,13 @@
 # @happyvertical/utils
 
+## 0.126.4
+
+### Patch Changes
+
+- ### Features
+
+  - run Matomo reports for a segment of visits (#1679) (analytics)
+
 ## 0.126.3
 
 ### Patch Changes
