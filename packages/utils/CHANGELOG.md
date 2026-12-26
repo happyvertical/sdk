@@ -1,5 +1,13 @@
 # @happyvertical/utils
 
+## 0.126.6
+
+### Patch Changes
+
+- ### Features
+
+  - add smrt-dual provider with decide and stereotax telemetry (#1682) (ai)
+
 ## 0.126.5
 
 ### Patch Changes

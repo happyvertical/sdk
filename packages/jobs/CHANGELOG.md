@@ -1,5 +1,13 @@
 # @happyvertical/jobs
 
+## 0.126.6
+
+### Patch Changes
+
+- Updated dependencies
+  - @happyvertical/utils@0.126.6
+  - @happyvertical/sql@0.126.6
+
 ## 0.126.5
 
 ### Patch Changes
