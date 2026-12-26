@@ -185,6 +185,7 @@ export const AI_PROVIDER_TYPES = [
   'seevio',
   'typesafe',
   'laya',
+  'smrt-dual',
   'webllm',
 ] as const;
 
@@ -551,6 +552,13 @@ export interface ChatOptions extends AIRequestControls, OllamaContextOptions {
    * Merged over any global `usageTags` from provider options.
    */
   usageTags?: Record<string, string>;
+
+  /**
+   * Optional Stereotax Dual-Head sensor override for `smrt-dual` chat completions.
+   */
+  stereotax?: {
+    mode?: SmrtDualSensorMode;
+  };
 }
 
 /**
@@ -611,6 +619,13 @@ export interface CompletionOptions
    * Merged over any global `usageTags` from provider options.
    */
   usageTags?: Record<string, string>;
+
+  /**
+   * Optional Stereotax Dual-Head sensor override for `smrt-dual` chat completions.
+   */
+  stereotax?: {
+    mode?: SmrtDualSensorMode;
+  };
 }
 
 /**
@@ -642,6 +657,13 @@ export interface EmbeddingOptions {
    * Merged over any global `usageTags` from provider options.
    */
   usageTags?: Record<string, string>;
+
+  /**
+   * Optional Stereotax Dual-Head sensor override for `smrt-dual` chat completions.
+   */
+  stereotax?: {
+    mode?: SmrtDualSensorMode;
+  };
 }
 
 /**
@@ -883,6 +905,13 @@ export interface MessageOptions
    * Merged over any global `usageTags` from provider options.
    */
   usageTags?: Record<string, string>;
+
+  /**
+   * Optional Stereotax Dual-Head sensor override for `smrt-dual` chat completions.
+   */
+  stereotax?: {
+    mode?: SmrtDualSensorMode;
+  };
 }
 
 /**
@@ -1803,6 +1832,12 @@ export interface AIResponse {
    * (and by `createContinuingAI()`). See {@link AIUsageParts}.
    */
   usageParts?: AIUsageParts;
+
+  /**
+   * Stereotax Dual-Head cascade telemetry and arbitration metadata returned by
+   * the `smrt-dual` provider.
+   */
+  stereotax?: SmrtDualDecisionMetadata;
 }
 
 /**
@@ -2847,6 +2882,80 @@ export interface LayaDecisionOptions extends DecisionOptions {
   maxLen?: number;
 }
 
+/** Sensor routing mode for the `smrt-dual` Stereotax Dual-Head server. */
+export type SmrtDualSensorMode = 'auto_clerk_arbitrator' | 'raw';
+
+/** Two-stage Bouncer -> Detective cascade telemetry from `smrt-dual`. */
+export interface SmrtDualCascadeTrace {
+  exitedEarly: boolean;
+  bouncerLayer: number;
+  bouncerProbs: number[];
+  bouncerArbitrate: boolean;
+  borderlineEscalated?: boolean;
+  verifierLayer?: number;
+  verifierProbs?: number[] | null;
+  verifierArbitrate?: boolean | null;
+  falseAlarmCancelled?: boolean;
+  stage1Ms?: number;
+  stage2Ms?: number;
+}
+
+/** Stereotax Dual-Head decision and arbitration metadata attached to `AIResponse.stereotax`. */
+export interface SmrtDualDecisionMetadata {
+  quorumHex: string | null;
+  probs: number[] | null;
+  nibbles?: number[] | null;
+  arbitrated: boolean;
+  source?: string;
+  cascadeTrace?: SmrtDualCascadeTrace | null;
+  clerkDocket?: string | null;
+  latencyMs?: number;
+}
+
+/** Per-question breakdown returned by live KV-reused order-debiased JEV probing. */
+export interface SmrtDualDecideBreakdown {
+  question: string;
+  pYesWhenA: number;
+  pYesWhenB: number;
+  debiasedPYes: number;
+  biasSwing: number;
+  flip1Logits?: { A: number; B: number };
+  flip2Logits?: { A: number; B: number };
+  topTokens?: Array<Record<string, unknown>>;
+}
+
+/** Direct response from `smrt-dual` `POST /v1/decide` (fast cascade or live JEV). */
+export interface SmrtDualDecideResult {
+  source: string;
+  probs: number[];
+  nibbles: number[] | null;
+  quorumHex: string | null;
+  arbitrate: boolean | null;
+  latencyMs: number;
+  cascadeTrace?: SmrtDualCascadeTrace | null;
+  breakdown?: SmrtDualDecideBreakdown[];
+}
+
+/**
+ * `smrt-dual` Stereotax Dual-Head provider options.
+ *
+ * Connects to a local or self-hosted `smrt-dual` FastAPI server exposing an
+ * OpenAI-compatible `/v1/chat/completions` surface augmented with Stereotax
+ * cascade telemetry and a `/v1/decide` endpoint for fast mid-layer cascade
+ * and live KV-reused JEV quorum probing.
+ */
+export interface SmrtDualOptions extends BaseAIOptions {
+  type: 'smrt-dual';
+  /** Base URL of the `smrt-dual` server. Defaults to `http://127.0.0.1:8787`. */
+  baseUrl?: string;
+  /** Optional Bearer API key for authenticated deployments. */
+  apiKey?: string;
+  /** Default Stereotax sensor mode for chat completions. */
+  defaultSensorMode?: SmrtDualSensorMode;
+  /** Custom fetch implementation (useful for tests). Defaults to global `fetch`. */
+  fetch?: typeof fetch;
+}
+
 /**
  * Union type for all provider options
  */
@@ -2867,6 +2976,7 @@ export type GetAIOptions =
   | SeevioOptions
   | TypeSafeOptions
   | LayaOptions
+  | SmrtDualOptions
   | WebLLMOptions;
 
 /**

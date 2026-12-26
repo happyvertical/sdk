@@ -28,6 +28,7 @@ import type {
   OpenAIOptions,
   Qwen3TTSOptions,
   SeevioOptions,
+  SmrtDualOptions,
   TypeSafeOptions,
   WebLLMOptions,
 } from './types';
@@ -204,6 +205,13 @@ function isLayaOptions(
   return options.type === 'laya';
 }
 
+/** Checks if options select a `smrt-dual` Stereotax Dual-Head server. */
+function isSmrtDualOptions(
+  options: GetAIOptions | AIClientOptions,
+): options is SmrtDualOptions {
+  return options.type === 'smrt-dual';
+}
+
 /**
  * Creates an AI provider instance based on the provided options.
  * Universal version that works in both browser and Node.js environments.
@@ -353,6 +361,9 @@ export async function getAI(
   } else if (isLayaOptions(options)) {
     const { LayaProvider } = await import('./providers/laya.js');
     client = new LayaProvider(options);
+  } else if (isSmrtDualOptions(options)) {
+    const { SmrtDualProvider } = await import('./providers/smrt-dual.js');
+    client = new SmrtDualProvider(options);
   } else if (isWebLLMOptions(options)) {
     // Lazy: the provider imports its optional peer (@mlc-ai/web-llm) only on
     // first request, so the root entry never loads it.
