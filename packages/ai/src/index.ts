@@ -23,6 +23,7 @@ export {
   ChatGPTPlanUsageUnavailableError,
   ChatGPTPlanWorkspaceError,
 } from './shared/providers/chatgpt-plan';
+export { SmrtDualProvider } from './shared/providers/smrt-dual';
 export {
   DEFAULT_AI_GENERATION_LIMITS,
   DEFAULT_AI_MAX_RETRIES,

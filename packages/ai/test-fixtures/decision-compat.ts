@@ -136,6 +136,7 @@ export function describeProvider(type: AIProviderType): string {
     case 'seevio':
     case 'typesafe':
     case 'laya':
+    case 'smrt-dual':
     case 'webllm':
       return type;
     default: {
