@@ -31,9 +31,9 @@
   },
   "dependencies": {
     "@paralleldrive/cuid2": "^3.3.0",
-    "date-fns": "^4.1.0",
+    "date-fns": "^4.4.0",
     "pluralize": "^8.0.0",
-    "uuid": "^13.0.0"
+    "uuid": "^13.0.2"
   },
   "devDependencies": {
     "@types/node": "25.0.10",

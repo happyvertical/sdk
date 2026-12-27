@@ -44,11 +44,11 @@
   },
   "dependencies": {
     "@happyvertical/utils": "workspace:*",
-    "jose": "^6.2.2"
+    "jose": "^6.3.1"
   },
   "optionalDependencies": {
-    "@aws-sdk/client-cognito-identity-provider": "^3.1034.0",
-    "nostr-tools": "^2.23.3"
+    "@aws-sdk/client-cognito-identity-provider": "^3.1197.0",
+    "nostr-tools": "^2.27.0"
   },
   "devDependencies": {
     "@types/node": "25.0.10",

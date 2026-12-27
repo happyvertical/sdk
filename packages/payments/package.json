@@ -59,9 +59,9 @@
   "homepage": "https://github.com/happyvertical/sdk/tree/main/packages/payments#readme",
   "license": "MIT",
   "peerDependencies": {
-    "@noble/curves": "~2.0.1",
-    "@noble/hashes": "~2.0.1",
-    "@scure/bip32": "~2.0.1"
+    "@noble/curves": "~2.5.2",
+    "@noble/hashes": "~2.5.1",
+    "@scure/bip32": "~2.5.0"
   },
   "peerDependenciesMeta": {
     "@noble/curves": {
@@ -75,10 +75,10 @@
     }
   },
   "devDependencies": {
-    "@noble/curves": "2.0.1",
-    "@noble/hashes": "2.0.1",
-    "@scure/bip32": "2.0.1",
-    "@types/node": "24.12.2",
+    "@noble/curves": "2.5.2",
+    "@noble/hashes": "2.5.1",
+    "@scure/bip32": "2.5.0",
+    "@types/node": "24.19.5",
     "@vitest/coverage-v8": "4.1.10",
     "typescript": "5.9.3",
     "vite": "8.1.4",
