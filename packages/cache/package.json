@@ -57,10 +57,10 @@
   "author": "willgriffin@gmail.com",
   "license": "ISC",
   "dependencies": {
-    "@aws-sdk/client-s3": "3.1034.0",
-    "@aws-sdk/credential-providers": "3.1034.0",
+    "@aws-sdk/client-s3": "3.1197.0",
+    "@aws-sdk/credential-providers": "3.1197.0",
     "@happyvertical/utils": "workspace:*",
-    "redis": "^5.12.1"
+    "redis": "^5.12.5"
   },
   "devDependencies": {
     "@types/node": "25.0.10",

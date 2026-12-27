@@ -50,11 +50,11 @@
     "dev": "npm run build:watch & npm run test:watch"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "0.90.0",
-    "@aws-sdk/client-bedrock-runtime": "3.1034.0",
-    "@google/genai": "1.50.1",
+    "@anthropic-ai/sdk": "0.137.0",
+    "@aws-sdk/client-bedrock-runtime": "3.1197.0",
+    "@google/genai": "1.52.0",
     "@happyvertical/utils": "workspace:*",
-    "openai": "6.34.0"
+    "openai": "6.49.0"
   },
   "devDependencies": {
     "@types/node": "25.0.10",
