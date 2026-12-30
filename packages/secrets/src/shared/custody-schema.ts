@@ -3,6 +3,7 @@ import {
   type CustodyEvent,
   type CustodyIssuanceCommit,
   type CustodyReceipt,
+  isCanonicalEd25519Signature,
   redactCredentialText,
 } from './custody.js';
 
@@ -132,13 +133,11 @@ function receipt(value: unknown): void {
     'keyId',
     'signature',
   ]);
-  strings(attestation, ['attestor', 'keyId', 'signature']);
+  strings(attestation, ['attestor', 'keyId']);
+  // Not text(): a random signature can look like a token by chance.
   if (
     attestation.algorithm !== 'Ed25519' ||
-    !/^[A-Za-z0-9_-]{86}$/.test(attestation.signature as string) ||
-    Buffer.from(attestation.signature as string, 'base64url').toString(
-      'base64url',
-    ) !== attestation.signature
+    !isCanonicalEd25519Signature(attestation.signature)
   )
     invalid();
   if (row.sink !== undefined) {
