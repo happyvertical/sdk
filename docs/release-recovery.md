@@ -1,5 +1,41 @@
 # Incomplete SDK release recovery
 
+## Occupied 0.126.7 (SDK #1689)
+
+[Run 52768439567](https://github.com/happyvertical/sdk/actions/runs/52768439567)
+published all 35 SDK family packages at `0.126.7` from the SQLite transaction
+scaling fix [#1686](https://github.com/happyvertical/sdk/pull/1686) (merge
+`c86443b943537192a552dee9d6bd2e55232579f0`), then its release-commit push was
+rejected as non-fast-forward because the custody signature fix
+[#1688](https://github.com/happyvertical/sdk/pull/1688) had merged as
+`b9a243af0a304555585106a62a3768ef66902246`. There is no repository `v0.126.7`
+tag or release, and npmjs remained at `0.126.6`. The retry in
+[run 52768584535](https://github.com/happyvertical/sdk/actions/runs/52768584535)
+correctly rejected the occupied SDK MCP version: registry SHA-1
+`706f13b00f96ba72bdf778f43ba4d567397cd65b` differs from candidate SHA-1
+`95de0faf6a9eef87231ad2fa091e9e7d72ad43ae`. The registry `0.126.7` artifacts
+were built from `c86443b94`, which does not contain #1688, so they lack its
+secrets fix.
+
+The explicit reservation applies only when ordinary Changesets preparation
+selects `0.126.7`. It checks every publishable family target at `0.126.8` on
+the recorded primary registry; only structured E404 responses permit the
+ordinary recovery patch pass. The 2026-12-30 point-in-time receipt found all 35
+`0.126.8` endpoints absent (E404); the workflow rechecks the full family
+because that receipt cannot authorize publication during a race.
+
+The second Changesets pass preserves the pending SQL and secrets notes,
+advances the fixed family and internal dependency versions coherently, and
+resumes normal artifact verification and immutable publication. Do not manually
+add a product changeset, version manifests, move a tag, or overwrite `0.126.7`.
+If any `0.126.8` target is occupied or cannot be read, stop for a newly
+reviewed reservation.
+
+Both pull requests were queued for merge together, against the hold described
+below. Queue SDK merges one at a time and wait for the release commit and tag
+before the next; [#1400](https://github.com/happyvertical/sdk/issues/1400)
+still tracks the release-ordering redesign that would remove the race.
+
 ## Occupied 0.112.0 (SDK #1514)
 
 [Run 43118595026](https://github.com/happyvertical/sdk/actions/runs/43118595026)

@@ -46,6 +46,13 @@ export const recoveries = Object.freeze([
     evidence: 'https://github.com/happyvertical/sdk/actions/runs/43118715535',
     releaseNote: 'Preserve atomic conditional file create and the vault output-storage isolation fix.',
   }),
+  Object.freeze({
+    occupied: '0.126.7',
+    target: '0.126.8',
+    registry: OWN_REGISTRY,
+    evidence: 'https://github.com/happyvertical/sdk/actions/runs/52768584535',
+    releaseNote: 'Preserve the SQLite open-transaction scaling and custody signature validation repairs.',
+  }),
 ]);
 
 export function versionExists(name, version, registry, run = spawnSync) {
