@@ -306,3 +306,62 @@ test('0.112.0 reservation fails closed before mutation for occupied or unknown t
   put('packages/speech/package.json', { name: '@happyvertical/speech', version: '0.111.11', publishConfig: {} });
   assert.throws(() => recoverPartialRelease(root, { exists: () => assert.fail('lookup') }), /Inconsistent/);
 });
+
+const release1267Recovery = recoveries.find(({ occupied }) => occupied === '0.126.7');
+assert.ok(release1267Recovery, '0.126.7 recovery reservation must remain explicit');
+assert.equal(
+  release1267Recovery.releaseNote,
+  'Preserve the SQLite open-transaction scaling and custody signature validation repairs.',
+);
+
+test('recovers occupied 0.126.7 through real Changesets with pending fixes retained', (t) => {
+  const { root, put, read } = fixture(t, '0.126.6');
+  for (const name of ['secrets', 'sql']) {
+    mkdirSync(join(root, 'packages', name));
+    put(`packages/${name}/package.json`, {
+      name: `@happyvertical/${name}`, version: '0.126.6', publishConfig: { access: 'public' },
+    });
+  }
+  put('.changeset/sqlite-promise-tracking.md',
+    '---\n"@happyvertical/sql": patch\n---\n\nStop rescanning open SQLite transactions on every new promise.\n');
+  put('.changeset/custody-signatures.md',
+    '---\n"@happyvertical/secrets": patch\n---\n\nAccept custody signatures that look like tokens.\n');
+  const version = () => {
+    const result = spawnSync(process.execPath, [resolve('node_modules/@changesets/cli/bin.js'), 'version'], {
+      cwd: root, encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+  };
+
+  version();
+  assert.equal(JSON.parse(read('packages/utils/package.json')).version, '0.126.7');
+  const lookups = [];
+  assert.equal(recoverPartialRelease(root, { exists: (name, target, registry) => {
+    lookups.push([name, target, registry]); return false;
+  }, version }), true);
+  assert.deepEqual(
+    lookups,
+    ['@happyvertical/secrets', '@happyvertical/speech', '@happyvertical/sql', '@happyvertical/utils']
+      .map((name) => [name, '0.126.8', release1267Recovery.registry]),
+  );
+  for (const name of ['secrets', 'speech', 'sql', 'utils']) {
+    assert.equal(JSON.parse(read(`packages/${name}/package.json`)).version, '0.126.8');
+    assert.match(read(`packages/${name}/CHANGELOG.md`), /52768584535/);
+  }
+  assert.match(read('packages/sql/CHANGELOG.md'), /rescanning open SQLite transactions/);
+  assert.match(read('packages/secrets/CHANGELOG.md'), /custody signatures that look like tokens/);
+  assert.equal(JSON.parse(read('packages/speech/package.json')).dependencies['@happyvertical/utils'], '0.126.8');
+  assert.equal(recoverPartialRelease(root, { exists: () => assert.fail('retry lookup'), version }), false);
+});
+
+test('0.126.7 reservation fails closed before mutation for occupied or unknown targets', (t) => {
+  const { root, read, put } = fixture(t, '0.126.7');
+  for (const exists of [() => true, () => { throw new Error('offline'); }]) {
+    assert.throws(() => recoverPartialRelease(root, { exists, version: () => assert.fail('version') }), /occupied|offline/);
+    assert.throws(() => read('.changeset/partial-release-recovery.md'), /ENOENT/);
+    assert.equal(JSON.parse(read('packages/utils/package.json')).version, '0.126.7');
+  }
+  assert.throws(() => recoverPartialRelease(root, { registry: 'https://registry.npmjs.org/' }), /recorded primary/);
+  put('packages/speech/package.json', { name: '@happyvertical/speech', version: '0.126.6', publishConfig: {} });
+  assert.throws(() => recoverPartialRelease(root, { exists: () => assert.fail('lookup') }), /Inconsistent/);
+});
