@@ -1,5 +1,19 @@
 # @happyvertical/spreadsheets
 
+## 0.126.8
+
+### Patch Changes
+
+- SDK 0.126.7 was published to the registry but its repository release never completed. Supersede that reserved version with a fresh fixed-family release, retaining all pending changes. Preserve the SQLite open-transaction scaling and custody signature validation repairs. Recovery evidence: https://github.com/happyvertical/sdk/actions/runs/52768584535.
+- Updated dependencies
+  - @happyvertical/files@0.126.8
+
+## 0.126.7
+
+### Patch Changes
+
+- @happyvertical/files@0.126.7
+
 ## 0.126.6
 
 ### Patch Changes

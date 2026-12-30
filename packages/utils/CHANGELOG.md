@@ -1,5 +1,21 @@
 # @happyvertical/utils
 
+## 0.126.8
+
+### Patch Changes
+
+- SDK 0.126.7 was published to the registry but its repository release never completed. Supersede that reserved version with a fresh fixed-family release, retaining all pending changes. Preserve the SQLite open-transaction scaling and custody signature validation repairs. Recovery evidence: https://github.com/happyvertical/sdk/actions/runs/52768584535.
+
+## 0.126.7
+
+### Patch Changes
+
+- ### Bug Fixes
+
+  - recover occupied 0.126.7 through 0.126.8 (#1690) (release)
+  - accept custody signatures that look like tokens (#1688) (secrets)
+  - stop rescanning open SQLite transactions on every new promise (#1686) (sql)
+
 ## 0.126.6
 
 ### Patch Changes
