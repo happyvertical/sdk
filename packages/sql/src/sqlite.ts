@@ -356,13 +356,17 @@ interface PromiseObservation {
 }
 
 const activeNativeTransferObservations = new Set<PromiseObservation>();
-const trackedPromiseObservations = new Set<PromiseObservation>();
 // Correlation state is keyed by async id only. Allocating a WeakRef per
 // promise would pin every promise created while a transaction is open until
 // the current macrotask ends (V8's KeepDuringJob set), so SQLite work that
 // never yields would grow the heap without bound (#1320). The adopting
 // promise is instead captured at the native assimilation `then()` call.
 const nativePromiseTriggers = new Map<number, number>();
+// Tracked observations by each still-tracked async id they correlate with, so
+// evicting an id visits only its holders rather than every operation accepted
+// by the open transactions (#1685). Keys are always a subset of the
+// `nativePromiseTriggers` keys, so the same cap applies to them.
+const nativeCorrelationHolders = new Map<number, Set<PromiseObservation>>();
 const nativePromiseIds = new WeakMap<Promise<unknown>, number>();
 const nativePromiseWatermarks = new WeakMap<Promise<unknown>, number>();
 let latestNativePromiseId = 0;
@@ -378,11 +382,11 @@ const nativePromiseHook = createHook({
         const oldest = nativePromiseTriggers.keys().next().value;
         if (oldest === undefined) break;
         nativePromiseTriggers.delete(oldest);
-        for (const observation of trackedPromiseObservations) {
-          if (
-            !observation.observed &&
-            observation.nativeCorrelationIds.has(oldest)
-          ) {
+        const holders = nativeCorrelationHolders.get(oldest);
+        if (!holders) continue;
+        nativeCorrelationHolders.delete(oldest);
+        for (const observation of holders) {
+          if (!observation.observed) {
             observation.nativeCorrelationIncomplete = true;
           }
         }
@@ -391,6 +395,7 @@ const nativePromiseHook = createHook({
   },
   destroy(asyncId) {
     nativePromiseTriggers.delete(asyncId);
+    nativeCorrelationHolders.delete(asyncId);
   },
 });
 let nativeTransferListenerInstalled = false;
@@ -518,7 +523,6 @@ const recordUnhandledNativeTransfer = (
 function retainNativePromiseTracking(observation: PromiseObservation): void {
   if (observation.nativeTrackingActive) return;
   observation.nativeTrackingActive = true;
-  trackedPromiseObservations.add(observation);
   nativePromiseTrackingUsers += 1;
   if (nativePromiseTrackingUsers === 1) nativePromiseHook.enable();
 }
@@ -526,12 +530,37 @@ function retainNativePromiseTracking(observation: PromiseObservation): void {
 function releaseNativePromiseTracking(observation: PromiseObservation): void {
   if (!observation.nativeTrackingActive) return;
   observation.nativeTrackingActive = false;
-  trackedPromiseObservations.delete(observation);
+  for (const correlationId of observation.nativeCorrelationIds) {
+    const holders = nativeCorrelationHolders.get(correlationId);
+    if (holders?.delete(observation) && holders.size === 0) {
+      nativeCorrelationHolders.delete(correlationId);
+    }
+  }
   nativePromiseTrackingUsers -= 1;
   if (nativePromiseTrackingUsers === 0) {
     nativePromiseHook.disable();
     nativePromiseTriggers.clear();
+    nativeCorrelationHolders.clear();
   }
+}
+
+/** Records that evicting `correlationId` leaves `observation` incomplete. */
+function addNativeCorrelation(
+  observation: PromiseObservation,
+  correlationId: number,
+): void {
+  observation.nativeCorrelationIds.add(correlationId);
+  // Only observations retained by an open transaction react to eviction, and
+  // an id that is no longer tracked can never be evicted.
+  if (
+    !observation.nativeTrackingActive ||
+    !nativePromiseTriggers.has(correlationId)
+  ) {
+    return;
+  }
+  const holders = nativeCorrelationHolders.get(correlationId);
+  if (holders) holders.add(observation);
+  else nativeCorrelationHolders.set(correlationId, new Set([observation]));
 }
 
 /**
@@ -567,11 +596,11 @@ function recordNativePromiseTransfer(
   observation.observed = true;
   nativePromiseWatermarks.set(adoptingPromise, latestNativePromiseId);
   let correlationId = adoptionId;
-  observation.nativeCorrelationIds.add(correlationId);
+  addNativeCorrelation(observation, correlationId);
   while (nativePromiseTriggers.has(correlationId)) {
     correlationId = nativePromiseTriggers.get(correlationId) ?? 0;
     if (correlationId === 0) break;
-    observation.nativeCorrelationIds.add(correlationId);
+    addNativeCorrelation(observation, correlationId);
   }
   activeNativeTransferObservations.add(observation);
   if (!nativeTransferListenerInstalled) {
