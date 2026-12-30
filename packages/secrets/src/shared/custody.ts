@@ -11,6 +11,8 @@ import {
 const REDACTED = '[REDACTED]';
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const SAFE_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/;
+// A shorter secret can occur in a valid signature by chance.
+const MIN_ECHO_CHECK_LENGTH = 8;
 const ENVIRONMENT_VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const CREDENTIAL_PATTERNS: Array<{
   pattern: RegExp;
@@ -883,6 +885,7 @@ export class CredentialCustody {
 
       stage = 'record';
       let signature = '';
+      let echoesSecret = false;
       await material.use(async (plaintext) => {
         signature = await this.#attestor.attest(
           custodyAttestationPayload(
@@ -895,14 +898,14 @@ export class CredentialCustody {
             },
           ),
         );
+        echoesSecret =
+          plaintext.length >= MIN_ECHO_CHECK_LENGTH &&
+          typeof signature === 'string' &&
+          signature.includes(plaintext);
       });
-      if (
-        !/^[A-Za-z0-9_-]{86}$/.test(signature) ||
-        Buffer.from(signature, 'base64url').byteLength !== 64 ||
-        Buffer.from(signature, 'base64url').toString('base64url') !==
-          signature ||
-        redactCredentialText(signature) !== signature
-      ) {
+      // Signatures are random text, so credential patterns match some valid
+      // ones by chance. Compare with the actual secret instead.
+      if (!isCanonicalEd25519Signature(signature) || echoesSecret) {
         throw new CustodyError(
           'INVALID_CUSTODY_ATTESTATION',
           'record',
@@ -2575,6 +2578,15 @@ export async function runCredentialChildProcess(
   return result;
 }
 
+/** Internal: checks encoding only. Signature characters carry no meaning. */
+export function isCanonicalEd25519Signature(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^[A-Za-z0-9_-]{86}$/.test(value) &&
+    Buffer.from(value, 'base64url').toString('base64url') === value
+  );
+}
+
 export async function verifyCustodyReceiptAttestation(
   receipt: CustodyReceipt,
   material: SecretMaterial,
@@ -2584,11 +2596,7 @@ export async function verifyCustodyReceiptAttestation(
     receipt.attestation.algorithm !== 'Ed25519' ||
     publicKey.type !== 'public' ||
     publicKey.asymmetricKeyType !== 'ed25519' ||
-    !/^[A-Za-z0-9_-]{86}$/.test(receipt.attestation.signature) ||
-    Buffer.from(receipt.attestation.signature, 'base64url').byteLength !== 64 ||
-    Buffer.from(receipt.attestation.signature, 'base64url').toString(
-      'base64url',
-    ) !== receipt.attestation.signature
+    !isCanonicalEd25519Signature(receipt.attestation.signature)
   ) {
     return false;
   }

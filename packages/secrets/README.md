@@ -289,7 +289,9 @@ commitment of the credential. The commitment is signed but is not included in
 the receipt. `CredentialCustodyOptions.attestor` is required, so unsigned
 issuance fails closed. `Ed25519CustodyReceiptAttestor` accepts a Node `KeyObject`
 private key; remote signers can implement `CredentialReceiptAttestor` without
-exposing their key.
+exposing their key. Any canonical 64-byte base64url signature is accepted unless
+it contains the credential itself (checked for credentials of 8 or more
+characters).
 
 Consumers verify a presented credential without issuer or sink access by
 constructing its `SecretMaterial` and calling
@@ -422,6 +424,7 @@ existing ledger. Snapshot validation rejects unknown fields, non-data objects
 (including `SecretMaterial`), malformed public fields and recognized credential
 text. All text fields are limited to 4096 characters. Receipt metadata must
 contain only nonsecret strings: arbitrary opaque secrets cannot be distinguished
-from legitimate identifiers. Signatures are preserved as public receipt data;
+from legitimate identifiers. Signatures are preserved as public receipt data and
+checked for canonical encoding only, because random text can resemble a token;
 ledger loading does not replace receipt attestation verification. Retain the
 private database for recovery and audit; this adapter does not compact history.
