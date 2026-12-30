@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AI_PROVIDER_TYPES,
+  GenerationSubmitError,
   getAI,
   type ImageGenerationOptions,
   type SdServerOptions,
@@ -119,7 +120,7 @@ describe('sd-server via getAI', () => {
       ],
       providerOptions: {
         sampleParams: { sample_method: 'euler', sample_steps: 5 },
-        lora: [{ path: 'style', multiplier: 0.5 }],
+        lora: [{ path: 'style', multiplier: 0.5, is_high_noise: true }],
       },
       onProgress,
     };
@@ -140,11 +141,12 @@ describe('sd-server via getAI', () => {
       prompt: 'scene',
       seed: 0,
       negative_prompt: 'blur',
+      batch_count: 1,
       strength: 0,
       init_image: 'eA==',
       ref_images: ['eQ==', 'eg=='],
       sample_params: { sample_method: 'euler', sample_steps: 8 },
-      lora: [{ path: 'style', multiplier: 0.5 }],
+      lora: [{ path: 'style', multiplier: 0.5, is_high_noise: true }],
     });
     expect(onProgress.mock.calls).toMatchObject([
       [{ status: 'queued', jobId: 'j/1' }],
@@ -405,19 +407,96 @@ describe('sd-server via getAI', () => {
     expect(fetchMock.mock.calls.at(-1)?.[0]).toBe(root + '/jobs/j%2F1/cancel');
   });
 
+  it('never reports a nested progress failure as a refusal of the accepted image', async () => {
+    const ai = await client();
+    reply(accepted);
+    reply(accepted);
+    reply({});
+    await expect(
+      ai.generateImage('image', {
+        onProgress: async () => {
+          throw new GenerationSubmitError(
+            'nested',
+            'GENERATION_REFUSED',
+            'other',
+          );
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'SD_SERVER_PROGRESS_ERROR' });
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe(root + '/jobs/j%2F1/cancel');
+  });
+
+  it('pins playback FPS for duration and retrieves a completed clip after its deadline', async () => {
+    const ai = await client();
+    reply(accepted);
+    const job = await ai.submitVideoGenerationJob({
+      durationSeconds: 5,
+      jobTimeoutMs: 1000,
+    });
+    expect(body()).toMatchObject({ fps: 16, video_frames: 80 });
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + 2000);
+    reply({
+      ...accepted,
+      status: 'completed',
+      result: { b64_json: encoded, mime_type: 'video/webm' },
+    });
+    expect(
+      await ai.fetchVideoGenerationResult(JSON.parse(JSON.stringify(job))),
+    ).toMatchObject({ data: bytes });
+    expect(fetchMock.mock.calls).toHaveLength(2);
+  });
+
+  it('skips oversized clips and never returns a cover image as a video', async () => {
+    const ai = await client();
+    reply(accepted);
+    const job = await ai.submitVideoGenerationJob({
+      providerOptions: { dgl: { source: 'fixture', inputs: {} } },
+    });
+    const cover = { mime_type: 'image/png', b64_json: encoded };
+    const large = { mime_type: 'video/webm', error: { message: 'too large' } };
+    reply({
+      ...accepted,
+      status: 'completed',
+      result: {
+        media: [cover, large, { mime_type: 'video/mp4', b64_json: encoded }],
+      },
+    });
+    expect(await ai.fetchVideoGenerationResult(job)).toMatchObject({
+      mimeType: 'video/mp4',
+      data: bytes,
+    });
+    reply({ ...accepted, status: 'completed', result: { media: [cover] } });
+    expect(await ai.getVideoGenerationJob(job)).toMatchObject({
+      status: 'failed',
+      error: 'No video returned',
+    });
+    reply({
+      ...accepted,
+      status: 'completed',
+      result: { media: [cover, large] },
+    });
+    expect(await ai.getVideoGenerationJob(job)).toMatchObject({
+      status: 'failed',
+      error: 'too large',
+    });
+  });
+
   it('enforces a video deadline after serialization and supports explicit cancellation', async () => {
     const ai = await client();
     reply(accepted);
     const job = await ai.submitVideoGenerationJob({ jobTimeoutMs: 5000 });
     vi.useFakeTimers();
     vi.setSystemTime(Date.now() + 6000);
+    reply(accepted);
     reply({});
     reply({});
     await expect(
       ai.getVideoGenerationJob(JSON.parse(JSON.stringify(job))),
     ).rejects.toMatchObject({ code: 'AI_TIMEOUT' });
     await ai.cancelVideoGenerationJob(job);
-    for (const [url, init] of fetchMock.mock.calls.slice(1)) {
+    expect(fetchMock.mock.calls).toHaveLength(4);
+    for (const [url, init] of fetchMock.mock.calls.slice(2)) {
       expect(url).toBe(root + '/jobs/j%2F1/cancel');
       expect(init?.method).toBe('POST');
     }

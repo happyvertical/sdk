@@ -65,13 +65,16 @@ function failure(message: string, code = 'SD_SERVER_ERROR') {
   return new AIError('sd-server: ' + message, code, PROVIDER);
 }
 
+function validOutput(value?: string): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]+={0,2}$/.test(value)
+  );
+}
+
 function decode(value?: string) {
-  if (
-    !value ||
-    typeof value !== 'string' ||
-    !/^[A-Za-z0-9+/]+={0,2}$/.test(value) ||
-    value.length % 4 !== 0
-  )
+  if (!validOutput(value))
     throw failure('Missing or malformed output', 'SD_SERVER_INVALID_RESULT');
   return Buffer.from(value, 'base64');
 }
@@ -382,12 +385,22 @@ export class SdServerProvider implements AIInterface {
             'SD_SERVER_JOB_' + job.status.toUpperCase(),
           );
         }
-        const progressCallback = options.onProgress?.({
-          jobId: id,
-          status: job.status === 'queued' ? 'queued' : 'running',
-          ...progress(job),
-        });
-        if (progressCallback) await interruptible(progressCallback, signal);
+        try {
+          const progressCallback = options.onProgress?.({
+            jobId: id,
+            status: job.status === 'queued' ? 'queued' : 'running',
+            ...progress(job),
+          });
+          if (progressCallback) await interruptible(progressCallback, signal);
+        } catch {
+          // A nested request in the observer may itself have been refused.
+          // Its submit outcome does not apply to this already accepted job.
+          signal.throwIfAborted();
+          throw failure(
+            'Image progress callback failed',
+            'SD_SERVER_PROGRESS_ERROR',
+          );
+        }
         await wait(this.options.pollIntervalMs ?? 1000, signal);
       }
     } catch (error) {
@@ -445,22 +458,27 @@ export class SdServerProvider implements AIInterface {
   ): Promise<VideoGenerationStatusResult> {
     const id = this.check(handle);
     const deadline = handle.raw?.deadline;
-    const remaining =
-      typeof deadline === 'number' ? deadline - Date.now() : Infinity;
+    const expires = typeof deadline === 'number' ? deadline : Infinity;
+    const remaining = expires - Date.now();
     const timeout = this.options.timeout ?? 120000;
+    // A resumed handle may refer to a clip completed before the deadline.
+    // Always allow one bounded read of the terminal state, even on late polls.
     const signal = AbortSignal.timeout(
-      Math.max(0, Math.min(timeout, remaining)),
+      remaining > 0 ? Math.min(timeout, remaining) : timeout,
     );
     let job: Snapshot;
     try {
-      if (remaining <= 0) throw failure('Expired job');
       job = await this.poll(id, signal);
     } catch (error) {
-      if (remaining <= 0 || (signal.aborted && remaining <= timeout)) {
-        await this.cancel(id).catch(() => undefined);
-        throw failure('Video job timed out', 'AI_TIMEOUT');
-      }
-      throw error;
+      if (!signal.aborted || remaining <= 0 || remaining > timeout) throw error;
+      job = await this.poll(id);
+    }
+    if (
+      Date.now() >= expires &&
+      !['completed', 'failed', 'cancelled'].includes(job.status)
+    ) {
+      await this.cancel(id).catch(() => undefined);
+      throw failure('Video job timed out', 'AI_TIMEOUT');
     }
     switch (job.status) {
       case 'queued':
@@ -477,13 +495,18 @@ export class SdServerProvider implements AIInterface {
         };
       case 'completed': {
         const result = job.result;
-        const clip =
-          result?.media?.find((item) => item.mime_type?.startsWith('video/')) ??
-          result?.media?.[0];
-        if (clip?.error)
+        const videos = result?.media?.filter((item) =>
+          item.mime_type?.startsWith('video/'),
+        );
+        const clip = videos?.find(
+          (item) => !item.error && validOutput(item.b64_json),
+        );
+        if (result?.media && !clip && !result.b64_json)
           return {
             status: 'failed',
-            error: clip.error.message ?? 'No video returned',
+            error:
+              videos?.find((item) => item.error)?.error?.message ??
+              'No video returned',
           };
         return {
           status: 'succeeded',

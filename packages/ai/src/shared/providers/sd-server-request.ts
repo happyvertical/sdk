@@ -176,6 +176,7 @@ export async function buildRequest(
       body: {
         ...body,
         prompt: request.prompt,
+        batch_count: 1,
         strength: editStrength,
         init_image:
           imageInput === undefined
@@ -191,11 +192,16 @@ export async function buildRequest(
   }
   const video = request.options;
   positive(video.fps, 'fps');
+  const fps =
+    video.fps ??
+    (video.frames === undefined && video.durationSeconds !== undefined
+      ? 16
+      : undefined);
   const frames =
     video.frames ??
-    (video.durationSeconds === undefined
+    (video.durationSeconds === undefined || fps === undefined
       ? undefined
-      : Math.round(video.durationSeconds * (video.fps ?? 16)));
+      : Math.round(video.durationSeconds * fps));
   positive(frames, 'frames');
   return {
     kind: request.kind,
@@ -203,7 +209,7 @@ export async function buildRequest(
       ...body,
       prompt: video.prompt,
       video_frames: frames,
-      fps: video.fps,
+      fps,
       ...(await references(video, config, signal)),
     },
   };

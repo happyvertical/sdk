@@ -5,6 +5,7 @@ import type {
   ImageGenerationOptions,
   SdServerSettings,
   VideoGenerationOptions,
+  VideoGenerationReferenceMedia,
 } from '../src/index';
 
 export function mediaOptions(
@@ -43,4 +44,29 @@ export function classify(
   error: GenerationSubmitError,
 ): 'GENERATION_REFUSED' | 'GENERATION_UNCERTAIN' {
   return error.code;
+}
+
+interface DeploymentSettings {
+  workflow: string;
+}
+interface LegacyAsset extends VideoGenerationReferenceMedia {
+  label: string;
+}
+
+export function namedSettings(
+  ai: AIInterface,
+  asset: LegacyAsset,
+  providerOptions: DeploymentSettings,
+) {
+  const url: string = asset.url;
+  const image: ImageGenerationOptions<DeploymentSettings> = { providerOptions };
+  const video: VideoGenerationOptions<DeploymentSettings> = {
+    providerOptions,
+    referenceMedia: [asset],
+  };
+  return [
+    url,
+    ai.generateImage('example', image),
+    ai.submitVideoGenerationJob(video),
+  ];
 }

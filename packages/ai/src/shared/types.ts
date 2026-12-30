@@ -718,9 +718,8 @@ export interface ImageDescriptionOptions extends AIRequestControls {
 }
 
 /** Named provider settings come from the deployment. Only the selected adapter reads them. */
-export interface MediaGenerationOptions<
-  Settings extends object = Record<string, unknown>,
-> extends AIRequestControls {
+export interface MediaGenerationOptions<Settings extends object = object>
+  extends AIRequestControls {
   providerOptions?: Settings;
   seed?: number;
   steps?: number;
@@ -739,9 +738,8 @@ export interface ImageGenerationProgress {
 }
 
 /** Options for image generation. */
-export interface ImageGenerationOptions<
-  Settings extends object = Record<string, unknown>,
-> extends MediaGenerationOptions<Settings> {
+export interface ImageGenerationOptions<Settings extends object = object>
+  extends MediaGenerationOptions<Settings> {
   /** Denoising strength from 0 to 1 for an initialized edit. */
   editStrength?: number;
   /** Ordered conditioning pictures, separate from the initial imageInput. */
@@ -2993,7 +2991,7 @@ export interface SmrtDualOptions extends BaseAIOptions {
 export type SdServerSettings = {
   models?: Record<string, string>;
   sampleParams?: Record<string, unknown>;
-  lora?: Array<{ path: string; multiplier: number; mode?: string }>;
+  lora?: Array<{ path: string; multiplier: number; is_high_noise?: boolean }>;
   outputFormat?: 'png' | 'jpeg' | 'webp' | 'avi' | 'webm' | 'mp4';
   /** Trusted caller-provided video script and named inputs for /dgl/jobs. */
   dgl?: {
@@ -3328,26 +3326,27 @@ export interface VideoGenerationReferenceImage {
   role?: string;
 }
 
-/** A reference has exactly one source. Local file paths must come from trusted callers. */
-export type VideoGenerationReferenceMedia = (
-  | { url: string; data?: never; filePath?: never }
-  | { data: Uint8Array; url?: never; filePath?: never }
-  | { filePath: string; url?: never; data?: never }
-) & {
-  /** Media category understood by providers that support multimodal references. */
+/** URL reference retained for callers that extend the original interface. */
+export interface VideoGenerationReferenceMedia {
   type: 'image' | 'video' | 'audio';
-  /** Optional media MIME type retained for provider-specific validation. */
+  url: string;
   mimeType?: string;
-  /** Optional playback duration used by providers with media-duration limits. */
   durationSeconds?: number;
-};
+}
+
+/** A reference has exactly one source. Local file paths must come from trusted callers. */
+export type VideoGenerationReferenceInput =
+  | (VideoGenerationReferenceMedia & { data?: never; filePath?: never })
+  | (Omit<VideoGenerationReferenceMedia, 'url'> & { url?: never } & (
+        | { data: Uint8Array; filePath?: never }
+        | { filePath: string; data?: never }
+      ));
 
 /**
  * Options for submitting an asynchronous video-generation job.
  */
-export interface VideoGenerationOptions<
-  Settings extends object = Record<string, unknown>,
-> extends MediaGenerationOptions<Settings> {
+export interface VideoGenerationOptions<Settings extends object = object>
+  extends MediaGenerationOptions<Settings> {
   /** Exact frame count, taking precedence over durationSeconds. */
   frames?: number;
   /** Lifetime across polls for providers supporting job deadlines, separate from the submit timeout. */
@@ -3375,7 +3374,7 @@ export interface VideoGenerationOptions<
    * bytes or data URLs; providers such as Seevio that retrieve public assets
    * directly require HTTPS URLs here.
    */
-  referenceMedia?: VideoGenerationReferenceMedia[];
+  referenceMedia?: VideoGenerationReferenceInput[];
 
   /**
    * Duration of the generated clip in seconds.

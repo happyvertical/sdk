@@ -713,7 +713,8 @@ if (modes.imageGeneration) {
   through to the adapter. Type it with `ImageGenerationOptions<SdServerSettings>`
   or `VideoGenerationOptions<SdServerSettings>`. Per-call keys replace client
   defaults at the top level. Use `sampleParams` for native sampler fields,
-  `lora` for path and multiplier pairs, and `outputFormat` for the encoded
+  `lora` for path and multiplier pairs (optional `is_high_noise`), and
+  `outputFormat` for the encoded
   media format. Standard `steps` overrides `sampleParams.sample_steps`.
 - Pictures accept `size` as `WIDTHxHEIGHT` or explicit dimensions. Use
   `imageInput` with `editStrength` (0 to 1) for initialized edits and
@@ -736,7 +737,8 @@ if (modes.imageGeneration) {
   `prompt` becomes the string input named `prompt`.
 - Video `timeout` bounds the submit request. Set `jobTimeoutMs` to store a
   deadline in the handle. Keep polling. The first poll reaching that deadline
-  requests cancellation, including after a restart. On early exit explicitly
+  checks the terminal state and requests cancellation for unfinished jobs,
+  including after a restart. On early exit explicitly
   cancel the job. Progress percentages describe the current stage. Completed
   clips are available inline as `status.result`, avoiding a second download.
 - On submit, `GenerationSubmitError.code` distinguishes `GENERATION_REFUSED`
