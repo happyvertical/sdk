@@ -404,8 +404,15 @@ export class SdServerProvider implements AIInterface {
         await wait(this.options.pollIntervalMs ?? 1000, signal);
       }
     } catch (error) {
-      if (controls.didTimeout() && !(error instanceof GenerationSubmitError))
+      if (
+        controls.didTimeout() &&
+        (id || !(error instanceof GenerationSubmitError))
+      )
         throw failure('Image job timed out', 'AI_TIMEOUT');
+      // An abort reason can itself be a nested submit error. Never expose it
+      // as the outcome of an image job that has already been accepted.
+      if (id && signal.aborted)
+        throw new DOMException('Image job aborted', 'AbortError');
       throw error;
     } finally {
       controls.cleanup();
@@ -466,20 +473,28 @@ export class SdServerProvider implements AIInterface {
     const signal = AbortSignal.timeout(
       remaining > 0 ? Math.min(timeout, remaining) : timeout,
     );
+    const timedOut = async (): Promise<never> => {
+      await this.cancel(id).catch(() => undefined);
+      throw failure('Video job timed out', 'AI_TIMEOUT');
+    };
     let job: Snapshot;
     try {
-      job = await this.poll(id, signal);
+      job = await this.poll(id, signal).catch((error) => {
+        if (!signal.aborted || remaining <= 0 || remaining > timeout)
+          throw error;
+        return this.poll(id);
+      });
     } catch (error) {
-      if (!signal.aborted || remaining <= 0 || remaining > timeout) throw error;
-      job = await this.poll(id);
+      // A failed final read cannot prove completion. Cancel best-effort even
+      // when the server or proxy failed during the deadline check.
+      if (Date.now() >= expires) return timedOut();
+      throw error;
     }
     if (
       Date.now() >= expires &&
       !['completed', 'failed', 'cancelled'].includes(job.status)
-    ) {
-      await this.cancel(id).catch(() => undefined);
-      throw failure('Video job timed out', 'AI_TIMEOUT');
-    }
+    )
+      return timedOut();
     switch (job.status) {
       case 'queued':
         return { status: 'queued', ...progress(job) };

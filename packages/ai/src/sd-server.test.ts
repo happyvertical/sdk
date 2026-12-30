@@ -482,6 +482,38 @@ describe('sd-server via getAI', () => {
     });
   });
 
+  it('does not propagate nested submit errors used as an abort reason after acceptance', async () => {
+    const ai = await client();
+    const controller = new AbortController();
+    reply(accepted);
+    reply(accepted);
+    reply({});
+    await expect(
+      ai.generateImage('image', {
+        signal: controller.signal,
+        onProgress: () =>
+          controller.abort(
+            new GenerationSubmitError('nested', 'GENERATION_REFUSED', 'other'),
+          ),
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe(root + '/jobs/j%2F1/cancel');
+  });
+
+  it('attempts cancellation on a failed final status read and keeps the deadline error', async () => {
+    const ai = await client();
+    reply(accepted);
+    const job = await ai.submitVideoGenerationJob({ jobTimeoutMs: 1000 });
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + 2000);
+    reply({}, 502);
+    reply({}, 503);
+    await expect(ai.getVideoGenerationJob(job)).rejects.toMatchObject({
+      code: 'AI_TIMEOUT',
+    });
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe(root + '/jobs/j%2F1/cancel');
+  });
+
   it('enforces a video deadline after serialization and supports explicit cancellation', async () => {
     const ai = await client();
     reply(accepted);
