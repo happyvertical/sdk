@@ -27,6 +27,7 @@ import type {
   OpenAICompatVideoOptions,
   OpenAIOptions,
   Qwen3TTSOptions,
+  SdServerOptions,
   SeevioOptions,
   SmrtDualOptions,
   TypeSafeOptions,
@@ -175,6 +176,12 @@ function isByteplusModelArkOptions(
   options: GetAIOptions | AIClientOptions,
 ): options is ByteplusModelArkOptions {
   return options.type === 'byteplus-modelark';
+}
+
+function isSdServerOptions(
+  options: GetAIOptions | AIClientOptions,
+): options is SdServerOptions {
+  return options.type === 'sd-server';
 }
 
 /** Checks if options select Seevio's native Seedance task API. */
@@ -352,6 +359,9 @@ export async function getAI(
       './providers/byteplus-modelark.js'
     );
     client = new ByteplusModelArkProvider(options);
+  } else if (isSdServerOptions(options)) {
+    const { SdServerProvider } = await import('./providers/sd-server.js');
+    client = new SdServerProvider(options);
   } else if (isSeevioOptions(options)) {
     const { SeevioProvider } = await import('./providers/seevio.js');
     client = new SeevioProvider(options);

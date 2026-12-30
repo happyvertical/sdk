@@ -737,7 +737,8 @@ export function createRateLimitedAI<T extends AIInterface>(
             .find((found) => found !== undefined);
           let partsAtAttempt = 0;
           const retryAllowed =
-            property !== 'submitVideoGenerationJob' || allowSeevioSubmitRetry;
+            provider !== 'sd-server' &&
+            (property !== 'submitVideoGenerationJob' || allowSeevioSubmitRetry);
           return coordinator.schedule(
             () =>
               invokeWithPacing(

@@ -1,6 +1,6 @@
 # @happyvertical/ai
 
-Unified interface for AI model interactions across multiple providers. Supports OpenAI, LiteLLM, Bifrost, Ollama, Anthropic Claude, Google Gemini, AWS Bedrock, Hugging Face, Claude CLI, in-browser WebLLM (WebGPU), Qwen3-TTS, and video-generation providers (Gemini Veo, BytePlus ModelArk/Seedance, Seevio/Seedance 2.5, OpenAI-compatible `/v1/videos` gateways) with a consistent API for chat, completions, embeddings, streaming, function calling, image operations, asynchronous video generation, text-to-speech, and gateway admin provisioning where available.
+Unified interface for AI model interactions across multiple providers. Supports OpenAI, LiteLLM, Bifrost, Ollama, Anthropic Claude, Google Gemini, AWS Bedrock, Hugging Face, Claude CLI, in-browser WebLLM (WebGPU), Qwen3-TTS, sd-server, and video-generation providers (Gemini Veo, BytePlus ModelArk/Seedance, Seevio/Seedance 2.5, OpenAI-compatible `/v1/videos` gateways) with a consistent API for chat, completions, embeddings, streaming, function calling, image operations, asynchronous video generation, text-to-speech, and gateway admin provisioning where available.
 
 ## Installation
 
@@ -670,6 +670,81 @@ probabilities. Measure a cut-off on your own data and do not swap providers
 behind one threshold. Laya's abstention gate (`min_confidence`) and its `task`
 and `lang` routing hints are not exposed.
 
+## Local pictures and video with sd-server
+
+Select `sd-server` explicitly and supply the server root, including any reverse
+proxy prefix. The adapter uses the [native asynchronous HTTP API](https://github.com/leejet/stable-diffusion.cpp/blob/master-1288-addada6/examples/server/api.md).
+It does not install a runtime, select a model, or switch providers on failure.
+
+```typescript
+import { getAI, type SdServerSettings } from '@happyvertical/ai';
+
+const settings: SdServerSettings = {
+  sampleParams: { sample_method: 'euler', scheduler: 'simple' },
+};
+const ai = await getAI({
+  type: 'sd-server',
+  baseUrl: process.env.SD_SERVER_URL!,
+  apiKey: process.env.SD_SERVER_API_KEY, // optional bearer token
+  providerOptions: settings,
+  timeout: 600_000,
+});
+
+const modes = await ai.getCapabilities();
+const files = await ai.getModels();
+if (modes.imageGeneration) {
+  const result = await ai.generateImage('A hillside at dusk', {
+    width: 768, height: 512, seed: 0, steps: 20, negativePrompt: 'blur',
+    onProgress: ({ jobId, status, stage, progress }) => {
+      console.log(jobId, status, stage, progress);
+    },
+  });
+  console.log(result.provider, result.jobId, result.images[0].mimeType);
+}
+```
+
+- `getCapabilities()` reads the current server's `supported_modes`.
+  `getModels()` combines the live model files and advertised LoRAs. Check
+  `category` and `name` for each required component. Use `id` in requests.
+  The optional `path` is on the server. A listing does not guarantee a warm model.
+- Omit `model` to use the configured default or the server's current model.
+  To select a recipe per request, pass its name as `model` and component IDs
+  in `providerOptions.models`. The shared interface passes `providerOptions`
+  through to the adapter. Type it with `ImageGenerationOptions<SdServerSettings>`
+  or `VideoGenerationOptions<SdServerSettings>`. Per-call keys replace client
+  defaults at the top level. Use `sampleParams` for native sampler fields,
+  `lora` for path and multiplier pairs, and `outputFormat` for the encoded
+  media format. Standard `steps` overrides `sampleParams.sample_steps`.
+- Pictures accept `size` as `WIDTHxHEIGHT` or explicit dimensions. Use
+  `imageInput` with `editStrength` (0 to 1) for initialized edits and
+  `referenceImages: [{ image: buffer }, ...]` for ordered conditioning.
+  The adapter polls every second by default (`pollIntervalMs`), reports
+  queued and running stages, and returns a single Buffer or base64 string.
+  The picture timeout covers submission and polling. On abort or timeout
+  the adapter requests cancellation if it has a job ID.
+- Video uses the job methods below. Pass `width`, `height`, `fps` and
+  `frames` for exact control. When only duration is supplied, the adapter
+  rounds seconds times FPS (default 16). Use the `first_frame` and
+  `last_frame` image roles to pin endpoints. For example, `referenceMedia`
+  accepts `[{ type: 'audio', filePath: trustedPath }, { type: 'video', data: bytes }]`.
+  Node reads files locally. Only supply trusted paths. For HTTP(S) references,
+  configure `loadReferenceUrl(url, signal)` to enforce your own URL policy and
+  return bytes. The adapter never sends server credentials to a reference URL.
+- For a trusted script job, set `providerOptions.dgl` to the native
+  `{ source, inputs }` object. This replaces the native video body. Supply
+  script-specific parameters and base64 media as named inputs. A supplied
+  `prompt` becomes the string input named `prompt`.
+- Video `timeout` bounds the submit request. Set `jobTimeoutMs` to store a
+  deadline in the handle. Keep polling. The first poll reaching that deadline
+  requests cancellation, including after a restart. On early exit explicitly
+  cancel the job. Progress percentages describe the current stage. Completed
+  clips are available inline as `status.result`, avoiding a second download.
+- On submit, `GenerationSubmitError.code` distinguishes `GENERATION_REFUSED`
+  (nothing ran) from `GENERATION_UNCERTAIN` (acceptance unknown, including
+  a lost response). Only a confirmed refusal permits a caller-selected
+  fallback. The adapter never retries a submission. A failed render after
+  acceptance is a job failure.
+
 ## Video Generation
 
 Video generation is asynchronous: `submitVideoGenerationJob` returns a JSON-serializable
@@ -706,7 +781,7 @@ await ai.cancelVideoGenerationJob(job).catch((error) => {
 });
 ```
 
-Supported providers: `gemini` (Veo, via `@google/genai` long-running operations),
+Supported providers: `sd-server` (local), `gemini` (Veo, via `@google/genai` long-running operations),
 `byteplus-modelark` (Seedance, raw-HTTP ModelArk task API), `seevio` (native
 Seedance 2.5 task API), and `openai-compat-video`
 (thin adapter over a `/v1/videos`-shaped REST surface — LiteLLM's Veo passthrough,
@@ -1279,7 +1354,7 @@ All providers implement `AIInterface`:
 | `embed(text, options?)` | Text embeddings |
 | `embedImage(image, options?)` | Image embeddings (Gemini and Bedrock native, OpenAI and Ollama via describe-then-embed) |
 | `describeImage(image, prompt?, options?)` | Image description via vision models |
-| `generateImage(prompt, options?)` | Image generation (DALL-E, Imagen, Titan Image Generator, Ollama-compatible image models) |
+| `generateImage(prompt, options?)` | Image generation (DALL-E, Imagen, Titan Image Generator, Ollama-compatible image models, sd-server) |
 | `submitVideoGenerationJob(options)` | Submit an async video-generation job, returning a serializable handle |
 | `getVideoGenerationJob(handle)` | Poll job status (`queued`\|`running`\|`succeeded`\|`failed`\|`cancelled`) |
 | `fetchVideoGenerationResult(handle)` | Fetch the generated video once the job has succeeded |
@@ -1296,7 +1371,7 @@ All providers implement `AIInterface`:
 
 ### Error Types
 
-All extend `AIError`: `AuthenticationError`, `RateLimitError`, `ModelNotFoundError`, `ContextLengthError`, `ContentFilterError`, `WebGPUUnavailableError`, `WebLLMPeerMissingError`.
+All extend `AIError`: `GenerationSubmitError`, `AuthenticationError`, `RateLimitError`, `ModelNotFoundError`, `ContextLengthError`, `ContentFilterError`, `WebGPUUnavailableError`, `WebLLMPeerMissingError`.
 
 OpenAI and compatible providers (including Bifrost) return `ContextLengthError`
 for HTTP 413, the structured `context_length_exceeded` code, and HTTP 400
@@ -1547,6 +1622,7 @@ keeps its earlier behaviour, which on some providers fills zeros.)
 | ChatGPT plan | `chat` (also `complete`, `message`), `stream` | when the completed event has no usage |
 | WebLLM | `chat` (also `complete`, `message`), `stream` | when the engine reports no counters |
 | TypeSafe, Laya | `decide` | when the server returns no `usage` |
+| sd-server | `generateImage`, `submitVideoGenerationJob` | always |
 | Seevio, BytePlus ModelArk, OpenAI-compatible video | `submitVideoGenerationJob` | always |
 | Qwen3-TTS | `synthesizeSpeech`, `streamSpeech` (when the stream ends) | always |
 
