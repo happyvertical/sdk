@@ -290,7 +290,7 @@ the receipt. `CredentialCustodyOptions.attestor` is required, so unsigned
 issuance fails closed. `Ed25519CustodyReceiptAttestor` accepts a Node `KeyObject`
 private key; remote signers can implement `CredentialReceiptAttestor` without
 exposing their key. Any canonical 64-byte base64url signature is accepted unless
-it contains the credential itself (checked for credentials of 16 or more
+it contains the credential itself (checked for credentials of 8 or more
 characters).
 
 Consumers verify a presented credential without issuer or sink access by

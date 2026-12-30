@@ -12,7 +12,7 @@ const REDACTED = '[REDACTED]';
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 const SAFE_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/;
 // A shorter secret can occur in a valid signature by chance.
-const MIN_ECHO_CHECK_LENGTH = 16;
+const MIN_ECHO_CHECK_LENGTH = 8;
 const ENVIRONMENT_VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const CREDENTIAL_PATTERNS: Array<{
   pattern: RegExp;

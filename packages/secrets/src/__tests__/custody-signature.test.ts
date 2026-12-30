@@ -224,7 +224,7 @@ describe('token-shaped attestation signatures', () => {
     const { custody } = harness(
       new InMemoryCustodyLedger(),
       stubAttestor(TOKEN_SHAPED),
-      'AAA',
+      'A'.repeat(7),
     );
     await expect(issue(custody)).resolves.toBeDefined();
   });
@@ -233,7 +233,7 @@ describe('token-shaped attestation signatures', () => {
 describe('invalid attestation signatures', () => {
   it.each([
     ['the whole secret', 'B'.repeat(85).concat('A')],
-    ['a secret embedded in the signature', 'x'.repeat(16)],
+    ['a secret embedded in the signature', 'x'.repeat(8)],
   ])('rejects an attestor that echoes %s', async (_label, secret) => {
     const ledger = new InMemoryCustodyLedger();
     const signature = secret.padEnd(86, 'A');
