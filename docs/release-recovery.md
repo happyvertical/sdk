@@ -14,7 +14,8 @@ tag or release, and npmjs remained at `0.126.6`. The retry in
 correctly rejected the occupied SDK MCP version: registry SHA-1
 `706f13b00f96ba72bdf778f43ba4d567397cd65b` differs from candidate SHA-1
 `95de0faf6a9eef87231ad2fa091e9e7d72ad43ae`. The registry `0.126.7` artifacts
-were built before #1688 merged, so they lack its secrets fix.
+were built from `c86443b94`, which does not contain #1688, so they lack its
+secrets fix.
 
 The explicit reservation applies only when ordinary Changesets preparation
 selects `0.126.7`. It checks every publishable family target at `0.126.8` on
