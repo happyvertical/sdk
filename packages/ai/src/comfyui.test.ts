@@ -441,6 +441,15 @@ describe('ComfyUI via getAI', () => {
       code: 'COMFYUI_MISSING',
     });
   });
+  it('rejects immutable handles before attempting queue removal', async () => {
+    const mock = replies(accepted, pending, new Response(null), empty, {});
+    const ai = await make({ providerOptions: graph('video') });
+    const job = Object.freeze(await ai.submitVideoGenerationJob({}));
+    await expect(ai.cancelVideoGenerationJob(job)).rejects.toMatchObject({
+      code: 'COMFYUI_CANCEL_FAILED',
+    });
+    expect(mock).toHaveBeenCalledTimes(1);
+  });
   it('exposes the acknowledged video job if abort arrives after rendering starts', async () => {
     const controller = new AbortController();
     const mock = replies(running, video, new Response('clip'));

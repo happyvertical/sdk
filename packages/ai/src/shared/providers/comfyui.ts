@@ -566,6 +566,11 @@ export class ComfyUIProvider implements AIInterface {
   async cancelVideoGenerationJob(job: VideoGenerationJob) {
     this.check(job);
     if (job.raw?.cancelledPromptId === job.jobId) return;
+    if (!Object.getOwnPropertyDescriptor(job, 'raw')?.writable)
+      throw failure(
+        'Cancel with a mutable copy of the job handle',
+        'COMFYUI_CANCEL_FAILED',
+      );
     await this.cancel(job.jobId);
     // Deleting pending work leaves no history. Persist the evidence with
     // this handle rather than treating all missing jobs as cancelled.
