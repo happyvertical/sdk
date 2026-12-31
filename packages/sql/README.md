@@ -355,7 +355,7 @@ same-account processes requires OS sandboxing plus a descriptor-relative/custom
 SQLite VFS. Keep the custody contract in force for the full connection lifetime.
 
 The secure path is supported on macOS and Linux with Node.js 24.18.0 or newer,
-on Android when the caller supplies `appPrivateRoot` (below), and on Windows
+on Android and iOS when the caller supplies `appPrivateRoot` (below), and on Windows
 when the caller supplies `windowsCustody`:
 
 ```typescript
@@ -400,9 +400,19 @@ be canonical, owned by the current uid and closed to group and world (Android
 creates it with mode `0700`). Every directory from it down to the database must
 be owned by the current uid with no group/world write permission; note that
 `Context.getFilesDir()` is group-writable, so create a `0700` directory of your
-own. Without the option Android fails closed, and passing it on any other
-platform is refused. A `dbid` can be reused only for the same file under the
-same boundary.
+own.
+
+On iOS, the native host must create its own mode-`0700` directory inside the
+app's Application Support directory and pass its canonical absolute path as
+`appPrivateRoot`. Use the same call shown above with that directory in place of
+`dataDir`. The SDK checks the path, ownership, permissions and containment from
+that directory down to the database. The host must establish that the directory
+belongs to this app's sandbox. The SDK cannot establish that from a uid alone.
+This requires an embedded runtime reporting `process.platform === 'ios'` with
+built-in `node:sqlite`. A runtime reporting `darwin` rejects `appPrivateRoot`.
+
+Both mobile platforms require the option. All other platforms refuse it.
+A mobile `dbid` can be reused only for the same file under the same boundary.
 
 The runtime version is checked before `node:sqlite` is imported or the database
 is opened. Secure mode fails closed on older or malformed runtime versions,
@@ -1599,7 +1609,7 @@ shipping it beyond development or test environments.
 
 | Adapter | `type` | Backend | Notes |
 |---------|--------|---------|-------|
-| SQLite | `'sqlite'` | LibSQL (`@libsql/client`) by default; built-in `node:sqlite` for capabilities and `secureFile` | Supports `:memory:`, file, and remote Turso URLs by default. Native capabilities are local-only; trusted-parent secure files are macOS/Linux, or Windows with a caller-supplied `windowsCustody.verify` |
+| SQLite | `'sqlite'` | LibSQL (`@libsql/client`) by default; built-in `node:sqlite` for capabilities and `secureFile` | Supports `:memory:`, file, and remote Turso URLs by default. Native capabilities are local-only; trusted-parent secure files are macOS/Linux, Android/iOS with `appPrivateRoot`, or Windows with `windowsCustody.verify` |
 | PostgreSQL | `'postgres'` | `pg` Pool | Connection pooling, pgvector support |
 | PGlite | `'pglite'` | `@electric-sql/pglite` (optional peer) | Postgres in WebAssembly. Browser-safe via `@happyvertical/sql/pglite`; persists to IndexedDB, OPFS, or a directory; single connection |
 | DuckDB | `'duckdb'` | `@duckdb/node-api` | JSON file auto-registration, write-back strategies |

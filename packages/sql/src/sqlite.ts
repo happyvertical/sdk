@@ -13,6 +13,7 @@ import {
   createSecureSqliteClient,
   requireAppPrivateRoot,
   type SecureSqliteWindowsCustody,
+  usesAppPrivateRoot,
 } from './secure-sqlite-client';
 import {
   assertIntrospectionTableName,
@@ -1257,10 +1258,10 @@ export interface SecureSqliteFileOptions {
    */
   windowsCustody?: SecureSqliteWindowsCustody;
   /**
-   * Required on Android and refused everywhere else: the app's private data
-   * directory (`Context.getDataDir()`), as a canonical absolute path. The
-   * custody walk starts there, because the directories above it belong to the
-   * platform and an app cannot inspect them.
+   * Required on Android and iOS, refused elsewhere. Supply the canonical
+   * absolute path of the app's private data directory from the native host.
+   * The custody walk starts there. On iOS use a private directory created
+   * under the app's Application Support directory.
    */
   appPrivateRoot?: string;
 }
@@ -1500,18 +1501,18 @@ export async function getDatabase(
       windowsCustody: secureOptions.windowsCustody,
       appPrivateRoot: secureOptions.appPrivateRoot,
     };
-    // On Android a cached connection is only shared for the same request; a
+    // On mobile a cached connection is only shared for the same request; a
     // `dbid` alone would skip the checks for a new one. The strings are compared
     // as given, since two spellings of one path may not both be accepted.
-    const identity =
-      process.platform === 'android'
-        ? JSON.stringify([
-            process.cwd(),
-            url,
-            secureFile.root,
-            secureFile.appPrivateRoot,
-          ])
-        : undefined;
+    const identity = usesAppPrivateRoot(process.platform)
+      ? JSON.stringify([
+          process.platform,
+          process.cwd(),
+          url,
+          secureFile.root,
+          secureFile.appPrivateRoot,
+        ])
+      : undefined;
     return getCachedSqliteDatabase(
       'secure',
       options,
