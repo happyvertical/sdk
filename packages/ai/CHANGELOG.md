@@ -1,5 +1,12 @@
 # @happyvertical/ai
 
+## 0.127.1
+
+### Patch Changes
+
+- 82c375a: Check named sd-server recipes independently of the current model. Keep the image job ID available for cancellation during submission and retry transient status reads without resubmitting.
+  - @happyvertical/utils@0.127.1
+
 ## 0.127.0
 
 ### Minor Changes

@@ -1,5 +1,12 @@
 # @happyvertical/github-actions
 
+## 0.127.1
+
+### Patch Changes
+
+- @happyvertical/projects@0.127.1
+- @happyvertical/repos@0.127.1
+
 ## 0.127.0
 
 ### Patch Changes
