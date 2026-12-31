@@ -1,5 +1,15 @@
 # @happyvertical/sql
 
+## 0.128.0
+
+### Minor Changes
+
+- 2ac9a03: Support secure local SQLite on embedded iOS Node with a required canonical app-private directory supplied by the native host.
+
+### Patch Changes
+
+- @happyvertical/utils@0.128.0
+
 ## 0.127.1
 
 ### Patch Changes
