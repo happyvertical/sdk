@@ -704,7 +704,7 @@ if (modes.imageGeneration) {
 ```
 
 - `getCapabilities()` reads the current model's `supported_modes` when no
-  model is configured. To check a named recipe, set `defaultModel` on the
+  model is configured or the caller selects `@current`. To check a named recipe, set `defaultModel` on the
   client. The provider checks server support for per-job model selection
   and looks up the recipe in `/recipes`, even on a cold server. Recipes with
   a positive `defaults.video_frames` are video profiles. Check component

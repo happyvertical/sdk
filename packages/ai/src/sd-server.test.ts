@@ -117,6 +117,44 @@ describe('sd-server via getAI', () => {
     await expect(fixed.getCapabilities()).rejects.toThrow('recipe catalog');
   });
 
+  it('uses the current model without submitting a synthetic recipe ID', async () => {
+    const ai = await client({ defaultModel: '@current' });
+    reply({ supported_modes: ['img_gen'] });
+    expect((await ai.getCapabilities()).imageGeneration).toBe(true);
+    reply(accepted);
+    reply({
+      ...accepted,
+      status: 'completed',
+      result: { images: [{ b64_json: encoded }] },
+    });
+    await ai.generateImage('x');
+    reply(accepted);
+    await ai.submitVideoGenerationJob({ model: '@current' });
+    for (const index of [1, 3]) {
+      expect(
+        JSON.parse(String(fetchMock.mock.calls[index][1]?.body)),
+      ).not.toHaveProperty('model');
+    }
+  });
+
+  it('preserves a caller abort when the image ID arrives after the deadline', async () => {
+    vi.useFakeTimers();
+    const ai = await client();
+    const controller = new AbortController();
+    fetchMock.mockImplementationOnce(async () => {
+      controller.abort();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return Response.json(accepted, { status: 202 });
+    });
+    reply({});
+    const outcome = expect(
+      ai.generateImage('x', { signal: controller.signal, timeout: 50 }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.advanceTimersByTimeAsync(101);
+    await outcome;
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe(root + '/jobs/j%2F1/cancel');
+  });
+
   it('waits for an in-flight image ID on abort and cancels without polling', async () => {
     const ai = await client();
     const controller = new AbortController();
