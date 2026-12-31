@@ -13,6 +13,7 @@ import {
   AIError,
   type AIInterface,
   type AIModel,
+  ComfyUICancellationError,
   type ComfyUIOptions,
   type ComfyUISettings,
   GenerationSubmitError,
@@ -152,13 +153,13 @@ export class ComfyUIProvider implements AIInterface {
       throw failure('Incomplete ComfyUI credentials');
   }
 
-  private client(signal?: AbortSignal) {
+  private client(signal?: AbortSignal, timeout = this.options.timeout) {
     return new ComfyUIClient({
       url: this.root,
       username: this.options.username,
       password: this.options.password,
       headers: { ...this.options.headers },
-      timeout: this.options.timeout,
+      timeout,
       signal,
       redirect: 'error',
     });
@@ -223,13 +224,14 @@ export class ComfyUIProvider implements AIInterface {
     kind: 'image' | 'video',
     options: ImageGenerationOptions & VideoGenerationOptions,
     signal: AbortSignal,
+    timeout: number,
   ) {
     const settings = (options.providerOptions ??
       this.options.providerOptions) as ComfyUISettings | undefined;
     if (settings?.kind !== kind) refuse(`Expected a ComfyUI ${kind} workflow`);
     const outputNode = settings.outputNode;
     const workflow = await prepareWorkflow(
-      this.client(signal),
+      this.client(signal, timeout),
       this.options,
       settings,
       options,
@@ -250,10 +252,18 @@ export class ComfyUIProvider implements AIInterface {
     try {
       const { promptId, nodeErrors } = await this.client(
         transport.signal,
+        timeout,
       ).queuePrompt(workflow);
       if (!validId(promptId)) throw failure('Missing prompt ID');
       if (signal.aborted || (nodeErrors && Object.keys(nodeErrors).length)) {
-        await this.cancel(promptId).catch(() => undefined);
+        try {
+          await this.cancel(promptId);
+        } catch {
+          if (signal.aborted && kind === 'video')
+            throw new ComfyUICancellationError(
+              this.videoJob(promptId, outputNode, options),
+            );
+        }
         throw failure(
           'ComfyUI accepted a partial or cancelled workflow',
           'COMFYUI_PARTIAL',
@@ -261,6 +271,7 @@ export class ComfyUIProvider implements AIInterface {
       }
       return { promptId, outputNode };
     } catch (error) {
+      if (error instanceof ComfyUICancellationError) throw error;
       // An abort does not establish whether a lost POST was accepted.
       const refused =
         error instanceof ComfyUIRequestError &&
@@ -306,12 +317,19 @@ export class ComfyUIProvider implements AIInterface {
 
   // Older servers ignore the prompt ID on /interrupt. Never stop someone else's job.
   private async cancel(id: string) {
-    const client = this.client(AbortSignal.timeout(5000));
+    const client = this.client(AbortSignal.timeout(5000), 5000);
     try {
+      // /queue returns 200 even when nothing was removed. Require evidence
+      // of a queued prompt before deletion and rule out a racing completion.
+      const before = await client.getQueue();
+      if (!before.pending.some(([, key]) => key === id))
+        throw failure('Prompt is not pending');
       await client.deleteFromQueue(id);
       const queue = await client.getQueue();
       if ([...queue.running, ...queue.pending].some(([, key]) => key === id))
-        throw failure('Prompt is still active', 'COMFYUI_CANCEL_FAILED');
+        throw failure('Prompt is still active');
+      if (await client.findHistory(id))
+        throw failure('Prompt already finished');
     } catch {
       throw failure(
         'Could not confirm queued prompt removal',
@@ -341,9 +359,10 @@ export class ComfyUIProvider implements AIInterface {
         'image',
         { ...options, prompt },
         signal,
+        controls.timeout,
       );
       id = promptId;
-      const client = this.client(signal);
+      const client = this.client(signal, controls.timeout);
       let failures = 0;
       for (;;) {
         signal.throwIfAborted();
@@ -446,6 +465,7 @@ export class ComfyUIProvider implements AIInterface {
         'video',
         options,
         controls.signal,
+        controls.timeout,
       );
       const model = options.model ?? this.options.defaultModel ?? 'workflow';
       emitUsage(
@@ -458,22 +478,30 @@ export class ComfyUIProvider implements AIInterface {
         options.usageTags,
         options,
       );
-      return {
-        provider: PROVIDER,
-        jobId: promptId,
-        model,
-        createdAt: new Date().toISOString(),
-        raw: {
-          server: this.root,
-          outputNode,
-          ...(options.jobTimeoutMs
-            ? { deadline: Date.now() + options.jobTimeoutMs }
-            : {}),
-        },
-      };
+      return this.videoJob(promptId, outputNode, options);
     } finally {
       controls.cleanup();
     }
+  }
+
+  private videoJob(
+    promptId: string,
+    outputNode: string,
+    options: VideoGenerationOptions,
+  ): VideoGenerationJob {
+    return {
+      provider: PROVIDER,
+      jobId: promptId,
+      model: options.model ?? this.options.defaultModel ?? 'workflow',
+      createdAt: new Date().toISOString(),
+      raw: {
+        server: this.root,
+        outputNode,
+        ...(options.jobTimeoutMs
+          ? { deadline: Date.now() + options.jobTimeoutMs }
+          : {}),
+      },
+    };
   }
 
   private check(job: VideoGenerationJob) {
@@ -492,6 +520,8 @@ export class ComfyUIProvider implements AIInterface {
     job: VideoGenerationJob,
   ): Promise<VideoGenerationStatusResult> {
     const outputNode = this.check(job);
+    if (job.raw?.cancelledPromptId === job.jobId)
+      return { status: 'cancelled' };
     const remaining =
       typeof job.raw?.deadline === 'number'
         ? job.raw.deadline - Date.now()
@@ -535,7 +565,11 @@ export class ComfyUIProvider implements AIInterface {
   }
   async cancelVideoGenerationJob(job: VideoGenerationJob) {
     this.check(job);
+    if (job.raw?.cancelledPromptId === job.jobId) return;
     await this.cancel(job.jobId);
+    // Deleting pending work leaves no history. Persist the evidence with
+    // this handle rather than treating all missing jobs as cancelled.
+    job.raw = { ...job.raw, cancelledPromptId: job.jobId };
   }
   private async unsupported(): Promise<never> {
     throw failure('Operation not supported', 'NOT_IMPLEMENTED');

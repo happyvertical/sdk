@@ -729,10 +729,14 @@ deployment's URL policy. Never accept untrusted workflow graphs or file paths.
 node, server root and optional deadline, without the workflow or credentials.
 The provider polls over HTTP and supports Basic authentication or custom
 headers. It reports queue and execution states, with no persistent socket.
-`cancelVideoGenerationJob` removes a queued prompt by ID. Running jobs
-may continue because older servers can interrupt unrelated work. Cancellation
-then throws. A lost submit response is `GENERATION_UNCERTAIN`. Never retry
-it automatically or dispatch the work elsewhere.
+`cancelVideoGenerationJob` removes a queued prompt by ID. Persist the updated
+handle after successful cancellation so resumed polling recognizes the removal.
+A stale copy can report a missing prompt because queue deletion leaves no history.
+Running jobs may continue because older servers can interrupt unrelated work.
+Cancellation throws if removal cannot be confirmed. When this happens during
+an aborted video submission, save `ComfyUICancellationError.job` for polling.
+A lost submit response is `GENERATION_UNCERTAIN`. Never retry it automatically
+or dispatch the work elsewhere.
 
 ## Local pictures and video with sd-server
 

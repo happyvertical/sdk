@@ -345,7 +345,15 @@ describe('ComfyUI via getAI', () => {
     expect(mock).not.toHaveBeenCalled();
   });
   it('keeps the accepted job distinct from a failed progress callback and only deletes that ID', async () => {
-    const mock = replies(accepted, {}, pending, new Response(null), empty);
+    const mock = replies(
+      accepted,
+      {},
+      pending,
+      pending,
+      new Response(null),
+      empty,
+      {},
+    );
     const ai = await make();
     await expect(
       ai.generateImage('go', {
@@ -358,13 +366,13 @@ describe('ComfyUI via getAI', () => {
         },
       }),
     ).rejects.toMatchObject({ code: 'COMFYUI_PROGRESS_ERROR' });
-    expect(JSON.parse(String(mock.mock.calls[3][1]?.body))).toEqual({
+    expect(JSON.parse(String(mock.mock.calls[4][1]?.body))).toEqual({
       delete: ['job-1'],
     });
   });
   it('aborting mid-submit reads the late job ID and removes only that prompt', async () => {
     const controller = new AbortController();
-    const mock = replies(new Response(null), empty);
+    const mock = replies(pending, new Response(null), empty, {});
     mock.mockImplementationOnce(async (_, init) => {
       controller.abort();
       expect(init?.signal?.aborted).toBe(false);
@@ -374,7 +382,7 @@ describe('ComfyUI via getAI', () => {
     await expect(
       ai.generateImage('go', { signal: controller.signal }),
     ).rejects.toMatchObject({ name: 'AbortError' });
-    expect(mock.mock.calls[1][1]?.body).toBe(
+    expect(mock.mock.calls[2][1]?.body).toBe(
       JSON.stringify({ delete: ['job-1'] }),
     );
   });
@@ -391,8 +399,98 @@ describe('ComfyUI via getAI', () => {
     ).rejects.toMatchObject({ code: 'GENERATION_UNCERTAIN' });
     expect(mock).toHaveBeenCalledTimes(1);
   });
+  it('rejects cancellation if the prompt finished during queue deletion', async () => {
+    replies(
+      accepted,
+      pending,
+      new Response(null),
+      empty,
+      video,
+      video,
+      new Response('clip'),
+    );
+    const ai = await make({ providerOptions: graph('video') });
+    const job = await ai.submitVideoGenerationJob({});
+    await expect(ai.cancelVideoGenerationJob(job)).rejects.toMatchObject({
+      code: 'COMFYUI_CANCEL_FAILED',
+    });
+    expect((await ai.getVideoGenerationJob(job)).status).toBe('succeeded');
+  });
+  it('records a confirmed removal on the resumable handle, but never infers cancellation from a missing job', async () => {
+    const mock = replies(
+      accepted,
+      pending,
+      new Response(null),
+      empty,
+      {},
+      {},
+      empty,
+      {},
+    );
+    const ai = await make({ providerOptions: graph('video') });
+    const job = await ai.submitVideoGenerationJob({});
+    const stale = structuredClone(job);
+    await ai.cancelVideoGenerationJob(job);
+    const resumed = await make();
+    const saved = JSON.parse(JSON.stringify(job));
+    await expect(resumed.getVideoGenerationJob(saved)).resolves.toEqual({
+      status: 'cancelled',
+    });
+    expect(mock).toHaveBeenCalledTimes(5);
+    await expect(resumed.getVideoGenerationJob(stale)).rejects.toMatchObject({
+      code: 'COMFYUI_MISSING',
+    });
+  });
+  it('exposes the acknowledged video job if abort arrives after rendering starts', async () => {
+    const controller = new AbortController();
+    const mock = replies(running, video, new Response('clip'));
+    mock.mockImplementationOnce(async () => {
+      controller.abort();
+      return Response.json(accepted);
+    });
+    const ai = await make({ providerOptions: graph('video') });
+    const error = await ai
+      .submitVideoGenerationJob({ signal: controller.signal })
+      .catch((e) => e);
+    expect(error).toMatchObject({
+      name: 'ComfyUICancellationError',
+      code: 'COMFYUI_CANCEL_FAILED',
+      job: { jobId: 'job-1' },
+    });
+    const resumed = await make();
+    await expect(
+      resumed.getVideoGenerationJob(JSON.parse(JSON.stringify(error.job))),
+    ).resolves.toMatchObject({ status: 'succeeded' });
+  });
+  it('honors the request timeout over the client default for upload, submit, poll and download', async () => {
+    const settings = graph();
+    settings.bindings?.push({
+      source: 'imageInput',
+      node: 'src',
+      input: 'picture',
+      filename: 'input.png',
+    });
+    const mock = replies(
+      { name: 'input.png', type: 'input' },
+      accepted,
+      image,
+      new Response('png'),
+    );
+    const ai = await make({ timeout: 5, providerOptions: settings });
+    await ai.generateImage('go', {
+      timeout: 2000,
+      imageInput: Buffer.from('png'),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mock.mock.calls.map(([, init]) => init?.signal?.aborted)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
   it('never sends a global interrupt when a queued prompt has already started', async () => {
-    const mock = replies(accepted, new Response(null), running);
+    const mock = replies(accepted, pending, new Response(null), running);
     const ai = await make({ providerOptions: graph('video') });
     const job = await ai.submitVideoGenerationJob({});
     await expect(ai.cancelVideoGenerationJob(job)).rejects.toMatchObject({
@@ -400,6 +498,7 @@ describe('ComfyUI via getAI', () => {
     });
     expect(mock.mock.calls.map(([url]) => url)).toEqual([
       baseUrl + '/prompt',
+      baseUrl + '/queue',
       baseUrl + '/queue',
       baseUrl + '/queue',
     ]);
@@ -420,7 +519,7 @@ describe('ComfyUI via getAI', () => {
     });
   });
   it('bounds a stalled progress callback with the request deadline', async () => {
-    const mock = replies(accepted, {}, running, new Response(null), running);
+    const mock = replies(accepted, {}, running, running);
     const ai = await make();
     await expect(
       ai.generateImage('go', {
@@ -428,7 +527,7 @@ describe('ComfyUI via getAI', () => {
         onProgress: () => new Promise(() => {}),
       }),
     ).rejects.toMatchObject({ code: 'AI_TIMEOUT' });
-    expect(mock).toHaveBeenCalledTimes(5);
+    expect(mock).toHaveBeenCalledTimes(4);
   });
 
   it('keeps output provenance and refuses to use a partial history as success', async () => {
@@ -454,20 +553,22 @@ describe('ComfyUI via getAI', () => {
   it('does not report an accepted partial graph as a refusal', async () => {
     const mock = replies(
       { ...accepted, node_errors: { x: ['bad'] } },
+      pending,
       new Response(null),
       empty,
+      {},
     );
     const ai = await make();
     await expect(ai.generateImage('test')).rejects.toMatchObject({
       code: 'COMFYUI_PARTIAL',
     });
-    expect(mock.mock.calls[1][1]?.body).toBe(
+    expect(mock.mock.calls[2][1]?.body).toBe(
       JSON.stringify({ delete: ['job-1'] }),
     );
   });
 
   it('uses a persisted video deadline and never fetches the output of an expired job', async () => {
-    const mock = replies(accepted, new Response(null), empty);
+    const mock = replies(accepted, pending, new Response(null), empty, {});
     const ai = await make({ providerOptions: graph('video') });
     const job = await ai.submitVideoGenerationJob({ jobTimeoutMs: 5000 });
     const expired = { ...job, raw: { ...job.raw, deadline: Date.now() - 1 } };
@@ -478,6 +579,8 @@ describe('ComfyUI via getAI', () => {
       baseUrl + '/prompt',
       baseUrl + '/queue',
       baseUrl + '/queue',
+      baseUrl + '/queue',
+      baseUrl + '/history/job-1',
     ]);
   });
 });

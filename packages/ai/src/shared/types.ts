@@ -3112,6 +3112,21 @@ export class AIError extends Error {
   }
 }
 
+/**
+ * A video prompt was acknowledged but could not be removed after an abort.
+ * Save the handle and follow the original job instead of submitting again.
+ */
+export class ComfyUICancellationError extends AIError {
+  constructor(public readonly job: VideoGenerationJob) {
+    super(
+      'Could not confirm removal of the accepted video prompt',
+      'COMFYUI_CANCEL_FAILED',
+      'comfyui',
+    );
+    this.name = 'ComfyUICancellationError';
+  }
+}
+
 /** Only a confirmed refusal is safe to submit elsewhere. Never retry an uncertain POST automatically. */
 export class GenerationSubmitError extends AIError {
   constructor(
