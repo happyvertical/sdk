@@ -184,6 +184,7 @@ export const AI_PROVIDER_TYPES = [
   'byteplus-modelark',
   'seevio',
   'sd-server',
+  'comfyui',
   'typesafe',
   'laya',
   'smrt-dual',
@@ -820,6 +821,8 @@ export interface ImageGenerationResponse {
      * Revised prompt (if provider modified the original)
      */
     revisedPrompt?: string;
+    /** Provider output metadata, such as a ComfyUI file descriptor. */
+    raw?: Record<string, unknown>;
   }>;
 
   /**
@@ -2987,6 +2990,57 @@ export interface SmrtDualOptions extends BaseAIOptions {
   fetch?: typeof fetch;
 }
 
+/** One standard request field can feed several workflow inputs. */
+export type ComfyUIBinding = {
+  node: string;
+  input: string;
+} & (
+  | {
+      source:
+        | 'prompt'
+        | 'negativePrompt'
+        | 'seed'
+        | 'steps'
+        | 'width'
+        | 'height'
+        | 'editStrength'
+        | 'frames'
+        | 'fps'
+        | 'durationSeconds'
+        | 'model'
+        | 'generateAudio'
+        | 'resolution'
+        | 'aspectRatio';
+    }
+  | { source: 'imageInput'; filename: string }
+  | {
+      source: 'referenceImages' | 'referenceMedia';
+      index: number;
+      filename: string;
+    }
+);
+
+/** Trusted, application-owned graph in ComfyUI API format. */
+export interface ComfyUISettings {
+  kind: 'image' | 'video';
+  workflow: import('@happyvertical/comfyui').ComfyWorkflow;
+  outputNode: string;
+  bindings?: ComfyUIBinding[];
+  /** Literal model selectors that must appear in the server's node input choices. */
+  requiredChoices?: { node: string; input: string; value: string }[];
+}
+
+export interface ComfyUIOptions extends BaseAIOptions {
+  type: 'comfyui';
+  baseUrl: string;
+  username?: string;
+  password?: string;
+  providerOptions?: ComfyUISettings;
+  pollIntervalMs?: number;
+  /** Remote references require an explicit loader. Server credentials are never forwarded. */
+  loadReferenceUrl?: (url: string, signal: AbortSignal) => Promise<Uint8Array>;
+}
+
 /** Native sd-server settings. No recipe, component files or sampler are selected by the SDK. */
 export type SdServerSettings = {
   models?: Record<string, string>;
@@ -3030,6 +3084,7 @@ export type GetAIOptions =
   | ByteplusModelArkOptions
   | SeevioOptions
   | SdServerOptions
+  | ComfyUIOptions
   | TypeSafeOptions
   | LayaOptions
   | SmrtDualOptions

@@ -1,7 +1,7 @@
 {
   "name": "@happyvertical/ai",
   "version": "0.127.1",
-  "description": "Standardized AI interface supporting chat, embeddings, media including sd-server, and TypeSafe/Jev and Laya typed decisions",
+  "description": "Standardized AI interface supporting chat, embeddings, media including sd-server and ComfyUI, and TypeSafe/Jev and Laya typed decisions",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -62,6 +62,7 @@
     "@anthropic-ai/sdk": "0.92.0",
     "@aws-sdk/client-bedrock-runtime": "3.1034.0",
     "@google/genai": "1.50.1",
+    "@happyvertical/comfyui": "workspace:*",
     "@happyvertical/utils": "workspace:*",
     "openai": "6.34.0"
   },

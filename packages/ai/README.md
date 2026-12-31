@@ -1,6 +1,6 @@
 # @happyvertical/ai
 
-Unified interface for AI model interactions across multiple providers. Supports OpenAI, LiteLLM, Bifrost, Ollama, Anthropic Claude, Google Gemini, AWS Bedrock, Hugging Face, Claude CLI, in-browser WebLLM (WebGPU), Qwen3-TTS, sd-server, and video-generation providers (Gemini Veo, BytePlus ModelArk/Seedance, Seevio/Seedance 2.5, OpenAI-compatible `/v1/videos` gateways) with a consistent API for chat, completions, embeddings, streaming, function calling, image operations, asynchronous video generation, text-to-speech, and gateway admin provisioning where available.
+Unified interface for AI model interactions across multiple providers. Supports OpenAI, LiteLLM, Bifrost, Ollama, Anthropic Claude, Google Gemini, AWS Bedrock, Hugging Face, Claude CLI, in-browser WebLLM (WebGPU), Qwen3-TTS, sd-server, ComfyUI, and video-generation providers (Gemini Veo, BytePlus ModelArk/Seedance, Seevio/Seedance 2.5, OpenAI-compatible `/v1/videos` gateways) with a consistent API for chat, completions, embeddings, streaming, function calling, image operations, asynchronous video generation, text-to-speech, and gateway admin provisioning where available.
 
 ## Installation
 
@@ -670,6 +670,70 @@ probabilities. Measure a cut-off on your own data and do not swap providers
 behind one threshold. Laya's abstention gate (`min_confidence`) and its `task`
 and `lang` routing hints are not exposed.
 
+## ComfyUI workflows
+
+Select `comfyui` explicitly. Supply a trusted graph exported in ComfyUI API
+format. The application owns the graph, its model choices and prompt rules.
+The SDK copies the graph per request, binds standard fields, uploads media
+and follows one prompt ID through the queue and history.
+
+```ts
+import { getAI, type ComfyUISettings } from '@happyvertical/ai';
+
+// These IDs and input names belong to the caller's exported graph.
+const profile: ComfyUISettings = {
+  kind: 'image',
+  workflow,
+  outputNode: '9',
+  bindings: [
+    { source: 'prompt', node: '6', input: 'text' },
+    { source: 'seed', node: '3', input: 'seed' },
+    { source: 'imageInput', filename: 'source.png', node: '10', input: 'image' },
+  ],
+  requiredChoices: [
+    { node: '4', input: 'ckpt_name', value: 'example.safetensors' },
+  ],
+};
+const ai = await getAI({
+  type: 'comfyui',
+  baseUrl: 'http://localhost:8188',
+  providerOptions: profile,
+  timeout: 600_000,
+});
+if ((await ai.getCapabilities()).imageGeneration) {
+  const result = await ai.generateImage('A winter garden', {
+    imageInput: sourceBytes,
+    seed: 42,
+    onProgress: ({ jobId, status }) => console.log(jobId, status),
+  });
+  // result.provider, result.jobId and result.images[0].data identify the render.
+}
+```
+
+Use one client per profile when advertising capabilities. A probe reads
+`/object_info` and checks the graph's node classes and the listed input
+choices. Without a configured profile it advertises no generation operations.
+A per-request `providerOptions` replaces the complete profile. A scalar can
+feed multiple inputs. Omitted scalar values retain graph defaults. Bind each
+provided field explicitly. For a graph that already contains all its text,
+pass an empty prompt. Image calls return one buffer or base64 string.
+
+For video, choose `kind: 'video'` and bind `referenceImages` or
+`referenceMedia` with a zero-based `index` and a simple `filename`.
+Images accept bytes or data URLs. Media also accepts trusted local paths.
+HTTP references require a caller-supplied `loadReferenceUrl` enforcing the
+deployment's URL policy. Never accept untrusted workflow graphs or file paths.
+
+`submitVideoGenerationJob` returns a serializable handle. Resume with
+`getVideoGenerationJob` on the same server. The handle includes the output
+node, server root and optional deadline, without the workflow or credentials.
+The provider polls over HTTP and supports Basic authentication or custom
+headers. It reports queue and execution states, with no persistent socket.
+`cancelVideoGenerationJob` removes a queued prompt by ID. Running jobs
+may continue because older servers can interrupt unrelated work. Cancellation
+then throws. A lost submit response is `GENERATION_UNCERTAIN`. Never retry
+it automatically or dispatch the work elsewhere.
+
 ## Local pictures and video with sd-server
 
 Select `sd-server` explicitly and supply the server root, including any reverse
@@ -791,7 +855,7 @@ await ai.cancelVideoGenerationJob(job).catch((error) => {
 });
 ```
 
-Supported providers: `sd-server` (local), `gemini` (Veo, via `@google/genai` long-running operations),
+Supported providers: `sd-server` and `comfyui` (local), `gemini` (Veo, via `@google/genai` long-running operations),
 `byteplus-modelark` (Seedance, raw-HTTP ModelArk task API), `seevio` (native
 Seedance 2.5 task API), and `openai-compat-video`
 (thin adapter over a `/v1/videos`-shaped REST surface — LiteLLM's Veo passthrough,
@@ -1364,7 +1428,7 @@ All providers implement `AIInterface`:
 | `embed(text, options?)` | Text embeddings |
 | `embedImage(image, options?)` | Image embeddings (Gemini and Bedrock native, OpenAI and Ollama via describe-then-embed) |
 | `describeImage(image, prompt?, options?)` | Image description via vision models |
-| `generateImage(prompt, options?)` | Image generation (DALL-E, Imagen, Titan Image Generator, Ollama-compatible image models, sd-server) |
+| `generateImage(prompt, options?)` | Image generation (DALL-E, Imagen, Titan Image Generator, Ollama-compatible image models, sd-server, ComfyUI) |
 | `submitVideoGenerationJob(options)` | Submit an async video-generation job, returning a serializable handle |
 | `getVideoGenerationJob(handle)` | Poll job status (`queued`\|`running`\|`succeeded`\|`failed`\|`cancelled`) |
 | `fetchVideoGenerationResult(handle)` | Fetch the generated video once the job has succeeded |
@@ -1632,6 +1696,7 @@ keeps its earlier behaviour, which on some providers fills zeros.)
 | ChatGPT plan | `chat` (also `complete`, `message`), `stream` | when the completed event has no usage |
 | WebLLM | `chat` (also `complete`, `message`), `stream` | when the engine reports no counters |
 | TypeSafe, Laya | `decide` | when the server returns no `usage` |
+| comfyui | `generateImage`, `submitVideoGenerationJob` | always |
 | sd-server | `generateImage`, `submitVideoGenerationJob` | always |
 | Seevio, BytePlus ModelArk, OpenAI-compatible video | `submitVideoGenerationJob` | always |
 | Qwen3-TTS | `synthesizeSpeech`, `streamSpeech` (when the stream ends) | always |

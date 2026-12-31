@@ -15,6 +15,14 @@ A WebSocket-based client for ComfyUI workflow orchestration and video generation
 
 The `@happyvertical/comfyui` package provides a TypeScript client for interacting with ComfyUI servers via WebSocket. It supports workflow execution, progress monitoring, and output downloading for AI-powered image and video generation pipelines.
 
+For provider-neutral image and video generation, configure
+[`@happyvertical/ai`](../ai/README.md#comfyui-workflows) with `type: 'comfyui'`.
+The standalone client remains available for direct workflow control.
+`getObjectInfo()` reads the server's node catalog. `findHistory(promptId)`
+returns `undefined` while a job has no history. `getHistory(promptId)` keeps
+its throwing behavior. The optional client `signal` and `redirect` settings
+apply to REST calls. Queue deletion accepts an empty successful response.
+
 ## Features
 
 - **WebSocket Connection**: Real-time communication with ComfyUI servers

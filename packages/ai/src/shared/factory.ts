@@ -18,6 +18,7 @@ import type {
   ByteplusModelArkOptions,
   ChatGPTPlanOptions,
   ClaudeCliOptions,
+  ComfyUIOptions,
   GeminiOptions,
   GetAIOptions,
   HuggingFaceOptions,
@@ -176,6 +177,12 @@ function isByteplusModelArkOptions(
   options: GetAIOptions | AIClientOptions,
 ): options is ByteplusModelArkOptions {
   return options.type === 'byteplus-modelark';
+}
+
+function isComfyUIOptions(
+  options: GetAIOptions | AIClientOptions,
+): options is ComfyUIOptions {
+  return options.type === 'comfyui';
 }
 
 function isSdServerOptions(
@@ -359,6 +366,9 @@ export async function getAI(
       './providers/byteplus-modelark.js'
     );
     client = new ByteplusModelArkProvider(options);
+  } else if (isComfyUIOptions(options)) {
+    const { ComfyUIProvider } = await import('./providers/comfyui.js');
+    client = new ComfyUIProvider(options);
   } else if (isSdServerOptions(options)) {
     const { SdServerProvider } = await import('./providers/sd-server.js');
     client = new SdServerProvider(options);
