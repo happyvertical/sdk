@@ -703,7 +703,12 @@ if (modes.imageGeneration) {
 }
 ```
 
-- `getCapabilities()` reads the current server's `supported_modes`.
+- `getCapabilities()` reads the current model's `supported_modes` when no
+  model is configured. To check a named recipe, set `defaultModel` on the
+  client. The provider checks server support for per-job model selection
+  and looks up the recipe in `/recipes`, even on a cold server. Recipes with
+  a positive `defaults.video_frames` are video profiles. Check component
+  availability separately before offering the job.
   `getModels()` combines the live model files and advertised LoRAs. Check
   `category` and `name` for each required component. Use `id` in requests.
   The optional `path` is on the server. A listing does not guarantee a warm model.
@@ -721,8 +726,11 @@ if (modes.imageGeneration) {
   `referenceImages: [{ image: buffer }, ...]` for ordered conditioning.
   The adapter polls every second by default (`pollIntervalMs`), reports
   queued and running stages, and returns a single Buffer or base64 string.
-  The picture timeout covers submission and polling. On abort or timeout
-  the adapter requests cancellation if it has a job ID.
+  The picture timeout covers submission and polling. A transient network,
+  HTTP 408, 429 or 5xx status error retries the same job at the polling
+  interval, up to eight consecutive failures. The adapter submits once.
+  On abort or timeout it allows up to five extra seconds for an in-flight
+  submission to return its ID, then requests cancellation if it has the ID.
 - Video uses the job methods below. Pass `width`, `height`, `fps` and
   `frames` for exact control. When only duration is supplied, the adapter
   rounds seconds times FPS (default 16). Use the `first_frame` and

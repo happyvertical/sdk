@@ -37,6 +37,7 @@ const mimeTypes: Record<string, string> = {
 };
 
 interface Catalog {
+  generation_model_selection?: boolean;
   supported_modes?: string[];
   loras?: { path: string }[];
 }
@@ -211,11 +212,32 @@ export class SdServerProvider implements AIInterface {
     return models;
   }
 
+  private async generationModes() {
+    const catalog = await this.read<Catalog>('/capabilities');
+    const recipe = this.options.defaultModel;
+    // supported_modes describes only the currently loaded model. A model
+    // directory can start empty and load a different recipe for every job.
+    if (!recipe || recipe === '@current') {
+      return Array.isArray(catalog.supported_modes)
+        ? catalog.supported_modes
+        : [];
+    }
+    if (catalog.generation_model_selection !== true) return [];
+    const { recipes } = await this.read<{
+      recipes: { id: string; defaults?: { video_frames?: number } }[];
+    }>('/recipes');
+    if (!Array.isArray(recipes)) throw failure('Invalid recipe catalog');
+    const selected = recipes.find((entry) => entry?.id === recipe);
+    if (!selected) return [];
+    const frames = selected.defaults?.video_frames;
+    if (frames === undefined) return ['img_gen'];
+    return Number.isSafeInteger(frames) && frames > 0 ? ['vid_gen'] : [];
+  }
+
   async getCapabilities(): Promise<AICapabilities> {
-    const { supported_modes: modes } =
-      await this.read<Catalog>('/capabilities');
-    const imageGeneration = Array.isArray(modes) && modes.includes('img_gen');
-    const videoGeneration = Array.isArray(modes) && modes.includes('vid_gen');
+    const modes = await this.generationModes();
+    const imageGeneration = modes.includes('img_gen');
+    const videoGeneration = modes.includes('vid_gen');
     return {
       chat: false,
       completion: false,
@@ -270,6 +292,39 @@ export class SdServerProvider implements AIInterface {
       refused('Could not prepare request or read reference');
     }
 
+    if (input.kind !== 'img_gen') return this.postJob(path, payload, signal);
+
+    // Once the image POST is in flight, allow a short grace period to get
+    // the ID needed for cancellation. Preparation and polling abort immediately.
+    const transport = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = () => {
+      timer = setTimeout(() => transport.abort(), 5000);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      return await this.postJob(path, payload, transport.signal);
+    } catch (error) {
+      // A late refusal must not invite fallback after cancellation. Preserve
+      // uncertain outcomes when the server never acknowledges submission.
+      if (
+        signal.aborted &&
+        error instanceof GenerationSubmitError &&
+        error.code === 'GENERATION_REFUSED'
+      )
+        throw new DOMException('Image job aborted', 'AbortError');
+      throw error;
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+      clearTimeout(timer);
+    }
+  }
+
+  private async postJob(
+    path: string,
+    payload: string,
+    signal: AbortSignal,
+  ): Promise<string> {
     // Once the POST leaves the process, only an explicit refusal permits fallback.
     let response: Response;
     try {
@@ -347,8 +402,23 @@ export class SdServerProvider implements AIInterface {
     let finished = false;
     try {
       id = await this.submit({ kind: 'img_gen', options, prompt }, signal);
+      let failures = 0;
       for (;;) {
-        const job = await this.poll(id, signal);
+        signal.throwIfAborted();
+        let job: Snapshot;
+        try {
+          job = await this.poll(id, signal);
+          failures = 0;
+        } catch (error) {
+          signal.throwIfAborted();
+          const transient =
+            error instanceof TypeError ||
+            (error instanceof AIError &&
+              /^SD_SERVER_HTTP_(408|429|5\d\d)$/.test(error.code));
+          if (!transient || ++failures >= 8) throw error;
+          await wait(this.options.pollIntervalMs ?? 1000, signal);
+          continue;
+        }
         if (job.status === 'completed') {
           finished = true;
           const bytes = decode(job.result?.images?.[0]?.b64_json);
