@@ -104,7 +104,9 @@ export async function buildRequest(
     ...config.providerOptions,
     ...options.providerOptions,
   };
-  const recipe = options.model ?? config.defaultModel;
+  // @current is a read-only runtime descriptor, not a selectable recipe.
+  const model = options.model ?? config.defaultModel;
+  const recipe = model === '@current' ? undefined : model;
   if (request.kind === 'vid_gen')
     positive(request.options.jobTimeoutMs, 'jobTimeoutMs');
   if (settings.dgl) {

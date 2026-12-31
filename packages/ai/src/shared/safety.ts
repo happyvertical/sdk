@@ -321,6 +321,8 @@ export function prepareRequestControls(
   }
 
   const timer = setTimeout(() => {
+    // The first abort wins, even if cleanup outlives the original deadline.
+    if (controller.signal.aborted) return;
     timedOut = true;
     controller.abort(new Error(`AI request timed out after ${timeout}ms`));
   }, timeout);
