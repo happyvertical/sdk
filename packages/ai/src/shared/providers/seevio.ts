@@ -462,7 +462,7 @@ export class SeevioProvider implements AIInterface {
       references
         .filter((reference) => reference.type === type)
         .map((reference) =>
-          validatedHttpsUrl(reference.url, `Seevio ${type} reference`),
+          validatedHttpsUrl(reference.url ?? '', `Seevio ${type} reference`),
         );
     const mediaImages = collect('image');
     const videos = collect('video');

@@ -134,6 +134,7 @@ export function describeProvider(type: AIProviderType): string {
     case 'openai-compat-video':
     case 'byteplus-modelark':
     case 'seevio':
+    case 'sd-server':
     case 'typesafe':
     case 'laya':
     case 'smrt-dual':

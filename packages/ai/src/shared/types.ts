@@ -183,6 +183,7 @@ export const AI_PROVIDER_TYPES = [
   'openai-compat-video',
   'byteplus-modelark',
   'seevio',
+  'sd-server',
   'typesafe',
   'laya',
   'smrt-dual',
@@ -716,10 +717,35 @@ export interface ImageDescriptionOptions extends AIRequestControls {
   detail?: 'auto' | 'low' | 'high';
 }
 
-/**
- * Options for image generation
- */
-export interface ImageGenerationOptions extends AIRequestControls {
+/** Named provider settings come from the deployment. Only the selected adapter reads them. */
+export interface MediaGenerationOptions<Settings extends object = object>
+  extends AIRequestControls {
+  providerOptions?: Settings;
+  seed?: number;
+  steps?: number;
+  negativePrompt?: string;
+  /** Exact pixel dimensions, supplied together. */
+  width?: number;
+  height?: number;
+}
+
+/** A non-terminal snapshot. Progress is relative to this stage when stage is present. */
+export interface ImageGenerationProgress {
+  jobId: string;
+  status: 'queued' | 'running';
+  stage?: string;
+  progress?: number;
+}
+
+/** Options for image generation. */
+export interface ImageGenerationOptions<Settings extends object = object>
+  extends MediaGenerationOptions<Settings> {
+  /** Denoising strength from 0 to 1 for an initialized edit. */
+  editStrength?: number;
+  /** Ordered conditioning pictures, separate from the initial imageInput. */
+  referenceImages?: VideoGenerationReferenceImage[];
+  onProgress?: (event: ImageGenerationProgress) => void | Promise<void>;
+
   /**
    * Model to use for image generation
    * - OpenAI: 'dall-e-3' (default), 'dall-e-2'
@@ -776,6 +802,8 @@ export interface ImageGenerationOptions extends AIRequestControls {
  * Response from image generation
  */
 export interface ImageGenerationResponse {
+  provider?: string;
+  jobId?: string;
   /**
    * Generated image(s) - format depends on outputFormat option
    */
@@ -948,6 +976,9 @@ export interface AITool {
  * Model information structure
  */
 export interface AIModel {
+  /** Local catalog category and server-side path, when disclosed. */
+  category?: string;
+  path?: string;
   /**
    * Model identifier
    */
@@ -2956,6 +2987,30 @@ export interface SmrtDualOptions extends BaseAIOptions {
   fetch?: typeof fetch;
 }
 
+/** Native sd-server settings. No recipe, component files or sampler are selected by the SDK. */
+export type SdServerSettings = {
+  models?: Record<string, string>;
+  sampleParams?: Record<string, unknown>;
+  lora?: Array<{ path: string; multiplier: number; is_high_noise?: boolean }>;
+  outputFormat?: 'png' | 'jpeg' | 'webp' | 'avi' | 'webm' | 'mp4';
+  /** Trusted caller-provided video script and named inputs for /dgl/jobs. */
+  dgl?: {
+    source: string;
+    inputs: Record<string, { type: 'bytes' | 'string'; value: string }>;
+  };
+};
+
+export interface SdServerOptions extends BaseAIOptions {
+  type: 'sd-server';
+  baseUrl: string;
+  apiKey?: string;
+  providerOptions?: SdServerSettings;
+  /** Milliseconds between picture polls. Defaults to 1000. */
+  pollIntervalMs?: number;
+  /** Optional caller-controlled URL loader. The adapter never forwards server credentials to references. */
+  loadReferenceUrl?: (url: string, signal: AbortSignal) => Promise<Uint8Array>;
+}
+
 /**
  * Union type for all provider options
  */
@@ -2974,6 +3029,7 @@ export type GetAIOptions =
   | OpenAICompatVideoOptions
   | ByteplusModelArkOptions
   | SeevioOptions
+  | SdServerOptions
   | TypeSafeOptions
   | LayaOptions
   | SmrtDualOptions
@@ -2998,6 +3054,18 @@ export class AIError extends Error {
   ) {
     super(message);
     this.name = 'AIError';
+  }
+}
+
+/** Only a confirmed refusal is safe to submit elsewhere. Never retry an uncertain POST automatically. */
+export class GenerationSubmitError extends AIError {
+  constructor(
+    message: string,
+    public override code: 'GENERATION_REFUSED' | 'GENERATION_UNCERTAIN',
+    provider: string,
+  ) {
+    super(message, code, provider);
+    this.name = 'GenerationSubmitError';
   }
 }
 
@@ -3258,22 +3326,32 @@ export interface VideoGenerationReferenceImage {
   role?: string;
 }
 
-/** A URL-based image, video, or audio asset used to guide video generation. */
+/** URL reference retained for callers that extend the original interface. */
 export interface VideoGenerationReferenceMedia {
-  /** Media category understood by providers that support multimodal references. */
   type: 'image' | 'video' | 'audio';
-  /** Public URL the provider can retrieve. */
   url: string;
-  /** Optional media MIME type retained for provider-specific validation. */
   mimeType?: string;
-  /** Optional playback duration used by providers with media-duration limits. */
   durationSeconds?: number;
 }
+
+/** A reference has exactly one source. Local file paths must come from trusted callers. */
+export type VideoGenerationReferenceInput =
+  | (VideoGenerationReferenceMedia & { data?: never; filePath?: never })
+  | (Omit<VideoGenerationReferenceMedia, 'url'> & { url?: never } & (
+        | { data: Uint8Array; filePath?: never }
+        | { filePath: string; data?: never }
+      ));
 
 /**
  * Options for submitting an asynchronous video-generation job.
  */
-export interface VideoGenerationOptions extends AIRequestControls {
+export interface VideoGenerationOptions<Settings extends object = object>
+  extends MediaGenerationOptions<Settings> {
+  /** Exact frame count, taking precedence over durationSeconds. */
+  frames?: number;
+  /** Lifetime across polls for providers supporting job deadlines, separate from the submit timeout. */
+  jobTimeoutMs?: number;
+
   /**
    * Model to use for video generation (provider-specific id).
    */
@@ -3286,23 +3364,17 @@ export interface VideoGenerationOptions extends AIRequestControls {
   prompt?: string;
 
   /**
-   * Explicit statement of what should NOT appear in the generated video.
-   * Support varies by provider; unsupported providers ignore this field.
-   */
-  negativePrompt?: string;
-
-  /**
    * Reference image(s) for image-to-video or style/subject conditioning.
    */
   referenceImages?: VideoGenerationReferenceImage[];
 
   /**
-   * Provider-neutral URL-based image, video, and audio reference assets.
+   * Provider-neutral file, byte or URL image, video, and audio reference assets.
    * Existing `referenceImages` remains supported for providers that accept
    * bytes or data URLs; providers such as Seevio that retrieve public assets
    * directly require HTTPS URLs here.
    */
-  referenceMedia?: VideoGenerationReferenceMedia[];
+  referenceMedia?: VideoGenerationReferenceInput[];
 
   /**
    * Duration of the generated clip in seconds.
@@ -3329,11 +3401,6 @@ export interface VideoGenerationOptions extends AIRequestControls {
    * Frames per second for the generated video. Support varies by provider.
    */
   fps?: number;
-
-  /**
-   * Random seed for deterministic generation where supported.
-   */
-  seed?: number;
 
   /**
    * Custom tags to attach to the usage event emitted for this job.
@@ -3392,6 +3459,7 @@ export interface VideoGenerationJob {
  * Result of a completed video-generation job.
  */
 export interface VideoGenerationResult {
+  provider?: string;
   /**
    * Temporary or permanent URL to the generated video, when the provider
    * returns a downloadable link instead of inline bytes.
@@ -3446,6 +3514,8 @@ export interface VideoGenerationBillingMetadata {
  * {@link AIInterface.getVideoGenerationJob}.
  */
 export interface VideoGenerationStatusResult {
+  /** Named operation, when progress is scoped to one stage. */
+  stage?: string;
   /**
    * Current lifecycle status of the job.
    */

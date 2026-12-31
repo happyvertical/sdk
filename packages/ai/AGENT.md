@@ -2,7 +2,7 @@
 
 <!-- BEGIN AGENT:GENERATED -->
 ## Purpose
-Standardized AI interface supporting chat, embeddings, media, and TypeSafe/Jev and Laya typed decisions
+Standardized AI interface supporting chat, embeddings, media including sd-server, and TypeSafe/Jev and Laya typed decisions
 
 ## Package Map
 - Package: `@happyvertical/ai`
@@ -26,7 +26,7 @@ pnpm --filter @happyvertical/ai clean
 - If failures span multiple packages or Turborepo ordering looks wrong, run `pnpm build` and `pnpm typecheck` from the repo root before retrying package-scoped commands.
 
 ## Ecosystem Relationships
-- Provides: Standardized AI interface supporting chat, embeddings, media, and TypeSafe/Jev and Laya typed decisions
+- Provides: Standardized AI interface supporting chat, embeddings, media including sd-server, and TypeSafe/Jev and Laya typed decisions
 - Implements: none
 - Requires: @happyvertical/utils, @anthropic-ai/sdk, @aws-sdk/client-bedrock-runtime, @google/genai, @mlc-ai/web-llm, openai
 - Stability: stable (Primary package surface is described as implemented and production-oriented.)
