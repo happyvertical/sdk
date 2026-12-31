@@ -1,5 +1,12 @@
 # @happyvertical/translator
 
+## 0.127.0
+
+### Patch Changes
+
+- @happyvertical/cache@0.127.0
+- @happyvertical/utils@0.127.0
+
 ## 0.126.8
 
 ### Patch Changes

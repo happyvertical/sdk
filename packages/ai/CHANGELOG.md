@@ -1,5 +1,15 @@
 # @happyvertical/ai
 
+## 0.127.0
+
+### Minor Changes
+
+- 3f84167: Add the sd-server provider for local pictures and video. Extend generation options with typed provider settings, image progress and edit controls, exact dimensions, local media references and distinct submission errors.
+
+### Patch Changes
+
+- @happyvertical/utils@0.127.0
+
 ## 0.126.8
 
 ### Patch Changes

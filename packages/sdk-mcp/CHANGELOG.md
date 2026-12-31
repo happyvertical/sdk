@@ -1,5 +1,14 @@
 # @happyvertical/sdk-mcp
 
+## 0.127.0
+
+### Patch Changes
+
+- Updated dependencies [3f84167]
+  - @happyvertical/ai@0.127.0
+  - @happyvertical/files@0.127.0
+  - @happyvertical/utils@0.127.0
+
 ## 0.126.8
 
 ### Patch Changes

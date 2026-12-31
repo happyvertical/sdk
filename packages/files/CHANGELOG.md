@@ -1,5 +1,11 @@
 # @happyvertical/files
 
+## 0.127.0
+
+### Patch Changes
+
+- @happyvertical/utils@0.127.0
+
 ## 0.126.8
 
 ### Patch Changes
