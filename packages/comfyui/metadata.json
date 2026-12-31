@@ -18,7 +18,9 @@
     "externalHappyVertical": [],
     "external": []
   },
-  "dependents": [],
+  "dependents": [
+    "@happyvertical/ai"
+  ],
   "stability": {
     "level": "stable",
     "reason": "Primary package surface is described as implemented and production-oriented."

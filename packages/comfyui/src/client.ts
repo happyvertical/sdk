@@ -91,6 +91,8 @@ export class ComfyUIClient {
     this.options = {
       url: options.url ?? 'http://localhost:8188',
       timeout: options.timeout ?? 600000,
+      signal: options.signal,
+      redirect: options.redirect,
       headers: options.headers ?? {},
       reconnect: {
         enabled: options.reconnect?.enabled ?? true,
@@ -312,6 +314,21 @@ export class ComfyUIClient {
     this.logger.info('Disconnected from ComfyUI');
   }
 
+  private httpControls() {
+    const timeout = AbortSignal.timeout(this.options.timeout);
+    return {
+      redirect: this.options.redirect,
+      signal: this.options.signal
+        ? AbortSignal.any([this.options.signal, timeout])
+        : timeout,
+    };
+  }
+
+  /** Inspect the nodes and input choices installed on this server. */
+  async getObjectInfo(): Promise<Record<string, unknown>> {
+    return this.request('/object_info');
+  }
+
   /**
    * Make an HTTP request to ComfyUI
    *
@@ -324,6 +341,7 @@ export class ComfyUIClient {
       method?: 'GET' | 'POST' | 'DELETE';
       body?: unknown;
       formData?: FormData;
+      discardBody?: boolean;
     } = {},
   ): Promise<T> {
     const url = `${this.httpUrl}${path}`;
@@ -342,7 +360,7 @@ export class ComfyUIClient {
       body:
         options.formData ??
         (options.body ? JSON.stringify(options.body) : undefined),
-      signal: AbortSignal.timeout(this.options.timeout),
+      ...this.httpControls(),
     });
 
     if (!response.ok) {
@@ -355,6 +373,10 @@ export class ComfyUIClient {
       });
     }
 
+    if (options.discardBody) {
+      await response.body?.cancel();
+      return undefined as T;
+    }
     return response.json();
   }
 
@@ -511,15 +533,21 @@ export class ComfyUIClient {
    * @returns Promise resolving to the history entry
    */
   async getHistory(promptId: string): Promise<HistoryEntry> {
-    const response = await this.request<Record<string, any>>(
-      `/history/${promptId}`,
-    );
-
-    const entry = response[promptId];
+    const entry = await this.findHistory(promptId);
     if (!entry) {
       throw new ValidationError(`History not found for prompt ${promptId}`);
     }
 
+    return entry;
+  }
+
+  /** A queued prompt normally has no history yet. */
+  async findHistory(promptId: string): Promise<HistoryEntry | undefined> {
+    const response = await this.request<Record<string, HistoryEntry>>(
+      `/history/${encodeURIComponent(promptId)}`,
+    );
+    if (!Object.hasOwn(response, promptId)) return undefined;
+    const entry = response[promptId];
     return {
       promptId,
       status: entry.status,
@@ -550,7 +578,7 @@ export class ComfyUIClient {
     const url = `${this.httpUrl}/view?${params}`;
     const response = await fetch(url, {
       headers: this.options.headers,
-      signal: AbortSignal.timeout(this.options.timeout),
+      ...this.httpControls(),
     });
 
     if (!response.ok) {
@@ -649,6 +677,7 @@ export class ComfyUIClient {
     await this.request('/queue', {
       method: 'POST',
       body: { delete: [promptId] },
+      discardBody: true,
     });
   }
 }

@@ -135,6 +135,7 @@ export function describeProvider(type: AIProviderType): string {
     case 'byteplus-modelark':
     case 'seevio':
     case 'sd-server':
+    case 'comfyui':
     case 'typesafe':
     case 'laya':
     case 'smrt-dual':

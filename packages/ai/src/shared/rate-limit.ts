@@ -738,6 +738,7 @@ export function createRateLimitedAI<T extends AIInterface>(
           let partsAtAttempt = 0;
           const retryAllowed =
             provider !== 'sd-server' &&
+            provider !== 'comfyui' &&
             (property !== 'submitVideoGenerationJob' || allowSeevioSubmitRetry);
           return coordinator.schedule(
             () =>

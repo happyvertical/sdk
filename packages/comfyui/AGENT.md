@@ -9,7 +9,7 @@ ComfyUI API client for workflow orchestration and video generation
 - Hierarchy path: `@happyvertical/sdk > packages > comfyui`
 - Workspace position: `6 of 35` local packages
 - Internal dependencies: `@happyvertical/logger`, `@happyvertical/utils`
-- Internal dependents: none
+- Internal dependents: `@happyvertical/ai`
 - Knowledge graph files: `AGENT.md`, `metadata.json`, `ecosystem-manifest.json`
 
 ## Build & Test

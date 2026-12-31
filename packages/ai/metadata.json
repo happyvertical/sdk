@@ -5,13 +5,14 @@
     "index": 2,
     "count": 35
   },
-  "description": "Standardized AI interface supporting chat, embeddings, media including sd-server, and TypeSafe/Jev and Laya typed decisions",
+  "description": "Standardized AI interface supporting chat, embeddings, media including sd-server and ComfyUI, and TypeSafe/Jev and Laya typed decisions",
   "provides": [
-    "Standardized AI interface supporting chat, embeddings, media including sd-server, and TypeSafe/Jev and Laya typed decisions"
+    "Standardized AI interface supporting chat, embeddings, media including sd-server and ComfyUI, and TypeSafe/Jev and Laya typed decisions"
   ],
   "implements": [],
   "requires": {
     "workspace": [
+      "@happyvertical/comfyui",
       "@happyvertical/utils"
     ],
     "externalHappyVertical": [],

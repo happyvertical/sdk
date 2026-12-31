@@ -33,6 +33,8 @@ export interface ReconnectOptions {
 export interface ResolvedClientOptions {
   url: string;
   timeout: number;
+  signal?: AbortSignal;
+  redirect?: RequestRedirect;
   headers: Record<string, string>;
   reconnect: ReconnectOptions;
 }
@@ -46,6 +48,9 @@ export interface ComfyUIClientOptions {
    * @default 'http://localhost:8188'
    */
   url?: string;
+  /** Optional lifetime and redirect policy for this client's HTTP requests. */
+  signal?: AbortSignal;
+  redirect?: RequestRedirect;
 
   /**
    * Request timeout in milliseconds
