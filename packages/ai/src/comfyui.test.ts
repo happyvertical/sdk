@@ -73,6 +73,7 @@ describe('ComfyUI via getAI', () => {
     const auth: string[] = [];
     let prompt: unknown;
     let form = '';
+    let download: Record<string, string> | undefined;
     const server = createServer(async (req, res) => {
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk);
@@ -96,11 +97,9 @@ describe('ComfyUI via getAI', () => {
         case '/comfy/history/job-1':
           return res.end(JSON.stringify(image));
         case '/comfy/view':
-          return res.end(
-            url.searchParams.get('filename') +
-              ':' +
-              url.searchParams.get('subfolder'),
-          );
+          download = Object.fromEntries(url.searchParams);
+          res.setHeader('Content-Type', 'image/png');
+          return res.end(Buffer.from('rendered'));
         default:
           res.writeHead(404);
           res.end();
@@ -132,9 +131,12 @@ describe('ComfyUI via getAI', () => {
       expect(result).toMatchObject({
         provider: 'comfyui',
         jobId: 'job-1',
-        images: [
-          { mimeType: 'image/png', data: Buffer.from('result.png:set') },
-        ],
+        images: [{ mimeType: 'image/png', data: Buffer.from('rendered') }],
+      });
+      expect(download).toEqual({
+        filename: 'result.png',
+        subfolder: 'set',
+        type: 'output',
       });
       expect(paths).toEqual([
         '/comfy/upload/image',
