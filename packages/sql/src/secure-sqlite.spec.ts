@@ -3898,25 +3898,27 @@ describe('secure SQLite file acquisition', () => {
   });
 });
 
-describe.skipIf(process.platform === 'win32')(
-  'secure SQLite Android app-private custody',
-  () => {
+describe.skipIf(process.platform === 'win32').each(['android', 'ios'] as const)(
+  'secure SQLite %s app-private custody',
+  (mobilePlatform) => {
     const uid = process.getuid?.() ?? -1;
     /** Another owner: root, or anyone else when the tests run as root. */
     const foreign = uid === 0 ? 1 : 0;
-    /** Android's layout: `<system>/<app 0700>/smrt/app.db`. */
-    async function androidLayout() {
+    /** Both hosts supply a private directory inside platform-managed storage. */
+    async function mobileLayout() {
       const system = await makeTempRoot();
-      // Group-writable and, per `pathOwnerUid`, owned by another user: what
-      // `/data/data` looks like to an app, and what the ordinary walk refuses.
+      // The ordinary filesystem walk would refuse this simulated system directory.
       await chmod(system, 0o770);
-      const app = join(system, 'com.example.app');
+      const app = join(
+        system,
+        mobilePlatform === 'ios' ? 'Application Support' : 'com.example.app',
+      );
       await mkdir(app, { mode: 0o700 });
       const data = join(app, 'smrt');
       await mkdir(data, { mode: 0o700 });
       const seen: string[] = [];
       const runtime: SecureSqliteRuntime = {
-        platform: 'android',
+        platform: mobilePlatform,
         nodeVersion: '26.8.1',
         currentUid: () => uid,
         pathOwnerUid: (path, actual) => {
@@ -3938,7 +3940,7 @@ describe.skipIf(process.platform === 'win32')(
     }
 
     it('starts at the app directory and never inspects the ones above it', async () => {
-      const { system, app, data, seen, open } = await androidLayout();
+      const { system, app, data, seen, open } = await mobileLayout();
       const client = await open({ appPrivateRoot: app });
       await client.execute('CREATE TABLE t (id INTEGER)');
       await client.close();
@@ -3948,7 +3950,7 @@ describe.skipIf(process.platform === 'win32')(
     });
 
     it('fails closed without the app directory', async () => {
-      const { open } = await androidLayout();
+      const { open } = await mobileLayout();
       await expect(open({})).rejects.toThrow('requires appPrivateRoot');
       await expect(open({ appPrivateRoot: '' })).rejects.toThrow(
         'requires appPrivateRoot',
@@ -3960,14 +3962,14 @@ describe.skipIf(process.platform === 'win32')(
       'linux',
       'win32',
     ] as const)('refuses the option on %s', async (platform) => {
-      const { app, open } = await androidLayout();
+      const { app, open } = await mobileLayout();
       await expect(open({ appPrivateRoot: app }, { platform })).rejects.toThrow(
         'only supported on Android',
       );
     });
 
     it('refuses a database or custody root outside the app directory', async () => {
-      const { system, app, open } = await androidLayout();
+      const { system, app, open } = await mobileLayout();
       const other = join(system, 'com.example.other');
       await mkdir(other, { mode: 0o700 });
       for (const appPrivateRoot of [other, '/', 'com.example.app', `${app}/`]) {
@@ -3981,7 +3983,7 @@ describe.skipIf(process.platform === 'win32')(
     });
 
     it('refuses an app directory others can access or that is not ours', async () => {
-      const { app, open } = await androidLayout();
+      const { app, open } = await mobileLayout();
       const refusal = 'only the current user can access';
       await chmod(app, 0o710);
       await expect(open({ appPrivateRoot: app })).rejects.toThrow(refusal);
@@ -3995,14 +3997,14 @@ describe.skipIf(process.platform === 'win32')(
     });
 
     it('refuses an app directory reached through a symlink', async () => {
-      const { system, app, open } = await androidLayout();
+      const { system, app, open } = await mobileLayout();
       const alias = join(system, 'alias');
       await symlink(app, alias);
       const client = createSecureSqliteClient(
         join(alias, 'smrt', 'app.db'),
         { custody: 'trusted-parent', appPrivateRoot: alias },
         {
-          platform: 'android',
+          platform: mobilePlatform,
           nodeVersion: '26.8.1',
           currentUid: () => uid,
           loadDriver: loadNodeSqliteDriver,
@@ -4013,7 +4015,7 @@ describe.skipIf(process.platform === 'win32')(
     });
 
     it('carries the app directory to another thread in reopenOptions', async () => {
-      const { app, data } = await androidLayout();
+      const { app, data } = await mobileLayout();
       const reopen = createSqliteReopenOptions(
         'node-sqlite',
         { secureFile: { ...secureFile, root: data, appPrivateRoot: app } },
@@ -4031,7 +4033,7 @@ describe.skipIf(process.platform === 'win32')(
       const options = {
         type: 'sqlite' as const,
         url: join(root, 'cached.db'),
-        dbid: `android-option-${root}`,
+        dbid: `${mobilePlatform}-option-${root}`,
       };
       const db = await getDatabase({ ...options, secureFile });
       try {
@@ -4043,7 +4045,7 @@ describe.skipIf(process.platform === 'win32')(
         ).rejects.toThrow('only supported on Android');
         const platform = vi
           .spyOn(process, 'platform', 'get')
-          .mockReturnValue('android');
+          .mockReturnValue(mobilePlatform as NodeJS.Platform);
         try {
           await expect(getDatabase({ ...options, secureFile })).rejects.toThrow(
             'requires appPrivateRoot',
@@ -4062,6 +4064,81 @@ describe.skipIf(process.platform === 'win32')(
       }
     });
 
+    it('opens through the public API and keeps a dbid bound to the original custody', async () => {
+      const { app, data } = await mobileLayout();
+      const url = join(data, 'app.db');
+      const config = {
+        type: 'sqlite' as const,
+        url,
+        dbid: `mobile-public-${app}`,
+        secureFile: { ...secureFile, appPrivateRoot: app },
+      };
+      // The driver snapshots process.platform during module initialization.
+      const platform = vi
+        .spyOn(process, 'platform', 'get')
+        .mockReturnValue(mobilePlatform as NodeJS.Platform);
+      vi.resetModules();
+      try {
+        const { getDatabase: acquire } = await import('./index');
+        const db = await acquire(config);
+        try {
+          await db.query('CREATE TABLE t (id INTEGER)');
+          await db.query('INSERT INTO t VALUES (1)');
+          expect(await acquire(config)).toBe(db);
+          await expect(
+            acquire({
+              ...config,
+              secureFile: { ...secureFile, appPrivateRoot: data },
+            }),
+          ).rejects.toThrow('different file or custody boundary');
+          await expect(
+            acquire({
+              ...config,
+              url: join(data, 'other.db'),
+            }),
+          ).rejects.toThrow('different file or custody boundary');
+        } finally {
+          await db.close?.();
+        }
+        const reopened = await acquire(config);
+        try {
+          expect((await reopened.query('SELECT id FROM t')).rows).toEqual([
+            { id: 1 },
+          ]);
+        } finally {
+          await reopened.close?.();
+        }
+        await expect(lstat(join(data, 'other.db'))).rejects.toMatchObject({
+          code: 'ENOENT',
+        });
+      } finally {
+        platform.mockRestore();
+        vi.resetModules();
+      }
+    });
+
+    it('refuses a symlinked descendant and database leaf before loading SQLite', async () => {
+      const { app, data, open } = await mobileLayout();
+      const driver = vi.fn(loadNodeSqliteDriver);
+      const target = join(app, 'target');
+      await mkdir(target, { mode: 0o700 });
+      await rm(data, { recursive: true });
+      await symlink(target, data);
+      await expect(
+        open({ appPrivateRoot: app }, { loadDriver: driver }),
+      ).rejects.toThrow('only real directories');
+      await rm(data);
+      await mkdir(data, { mode: 0o700 });
+      await symlink(join(target, 'app.db'), join(data, 'app.db'));
+      await expect(
+        open({ appPrivateRoot: app }, { loadDriver: driver }),
+      ).rejects.toThrow('regular file');
+      expect(driver).not.toHaveBeenCalled();
+      await expect(lstat(join(target, 'app.db'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+    });
+
     it('shares a pinned connection only with the same file and boundary', async () => {
       const root = await makeTempRoot();
       const open = vi.fn(() =>
@@ -4072,7 +4149,7 @@ describe.skipIf(process.platform === 'win32')(
           cache: false,
         }),
       );
-      const options = { dbid: `android-pinned-${root}` };
+      const options = { dbid: `${mobilePlatform}-pinned-${root}` };
       const pending = getCachedSqliteDatabase('secure', options, open, 'a');
       // The second request arrives while the first is still opening.
       await expect(
@@ -4104,7 +4181,7 @@ describe.skipIf(process.platform === 'win32')(
     });
 
     it('keeps the strict rule for every directory inside the app directory', async () => {
-      const { app, data, open } = await androidLayout();
+      const { app, data, open } = await mobileLayout();
       const refusedOwner = {
         // Even root, which the ordinary walk accepts above the custody root.
         pathOwnerUid: (path: string, actual: number) =>

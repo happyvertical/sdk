@@ -56,15 +56,11 @@ export interface SecureSqliteCustodyOptions {
   /** Required on win32; ignored on macOS and Linux. */
   windowsCustody?: SecureSqliteWindowsCustody;
   /**
-   * Required on Android and refused everywhere else: the app's own private
-   * data directory (`Context.getDataDir()`), as a canonical absolute path.
-   *
-   * Android gives every app its own user id and a mode-0700 directory, but the
-   * directories above it belong to the platform's `system` user, so an app can
-   * neither vouch for them nor open them. The custody walk starts at this
-   * directory instead of `/`. It must be a real directory owned by the current
-   * user with no group or world access, and everything from it down to the
-   * database must be owned by the current user and not group/world writable.
+   * Required on Android and iOS, refused elsewhere. The native host supplies
+   * its canonical private directory. The walk starts there instead of `/`.
+   * The directory must be owned by the current user with no group or world
+   * access. All descendants must be owned by that user and not group/world
+   * writable.
    */
   appPrivateRoot?: string;
 }
@@ -98,7 +94,7 @@ interface NodeSqliteModule {
 
 /** @internal Deterministic acquisition seam used by the integration tests. */
 export interface SecureSqliteRuntime {
-  platform: NodeJS.Platform;
+  platform: NodeJS.Platform | 'ios';
   nodeVersion?: string;
   currentUid?: () => number;
   pathOwnerUid?: (filePath: string, actualUid: number) => number;
@@ -304,7 +300,7 @@ function resolveCustodyLayout(
 }
 
 /**
- * The directories whose custody is checked, outermost first. On Android the
+ * The directories whose custody is checked, outermost first. On mobile the
  * walk starts at the validated app-private directory; elsewhere at the
  * filesystem root.
  */
@@ -316,7 +312,7 @@ async function custodyChain(
   runtime: SecureSqliteRuntime,
 ): Promise<string[]> {
   const chain = pathComponents(databaseParent);
-  if (runtime.platform !== 'android') return chain;
+  if (!usesAppPrivateRoot(runtime.platform)) return chain;
 
   const boundary = options.appPrivateRoot ?? '';
   const start = chain.indexOf(boundary);
@@ -424,7 +420,8 @@ async function validateTrustedParentCustody(
       runtime.pathOwnerUid?.(componentPath, stats.uid) ?? stats.uid;
     // Everything inside an app-private directory belongs to the app.
     const isCustodied =
-      runtime.platform === 'android' || custodiedParents.has(componentPath);
+      usesAppPrivateRoot(runtime.platform) ||
+      custodiedParents.has(componentPath);
     if (isCustodied) {
       if (componentUid !== currentUid) {
         throw new DatabaseError(
@@ -1274,26 +1271,31 @@ function createClient(database: NodeSqliteDatabase): SecureSqliteClient {
   };
 }
 
+/** @internal Node's public platform union omits embedded Node on iOS. */
+export function usesAppPrivateRoot(platform: string): boolean {
+  return platform === 'android' || platform === 'ios';
+}
+
 /**
- * `appPrivateRoot` is required on Android and refused everywhere else.
+ * `appPrivateRoot` is required on Android and iOS and refused elsewhere.
  *
  * @internal `getDatabase()` also calls this before it looks in its cache.
  */
 export function requireAppPrivateRoot(
   options: SecureSqliteCustodyOptions,
-  platform: NodeJS.Platform,
+  platform: SecureSqliteRuntime['platform'],
 ): void {
-  if (options.appPrivateRoot !== undefined && platform !== 'android') {
+  if (options.appPrivateRoot !== undefined && !usesAppPrivateRoot(platform)) {
     throw new DatabaseError(
-      `Secure SQLite appPrivateRoot is only supported on Android, not ${platform}`,
+      `Secure SQLite appPrivateRoot is only supported on Android and iOS, not ${platform}`,
       {},
     );
   }
-  if (platform === 'android' && !options.appPrivateRoot) {
+  if (usesAppPrivateRoot(platform) && !options.appPrivateRoot) {
     throw new DatabaseError(
-      'Secure SQLite acquisition on Android requires appPrivateRoot',
+      `Secure SQLite acquisition on ${platform === 'ios' ? 'iOS' : 'Android'} requires appPrivateRoot`,
       {
-        hint: "Pass the app's private data directory (Context.getDataDir()) as a canonical absolute path.",
+        hint: "Pass the native host's app-private directory as a canonical absolute path.",
       },
     );
   }
@@ -1321,7 +1323,7 @@ export async function createSecureSqliteClient(
   if (
     runtime.platform !== 'darwin' &&
     runtime.platform !== 'linux' &&
-    runtime.platform !== 'android' &&
+    !usesAppPrivateRoot(runtime.platform) &&
     !windowsCustody
   ) {
     throw new DatabaseError(
@@ -1330,7 +1332,7 @@ export async function createSecureSqliteClient(
         hint:
           runtime.platform === 'win32'
             ? 'On Windows, secureFile requires windowsCustody: { verify(paths) } so the caller can enforce its NTFS ACL policy. Disable secureFile only if trusted-parent custody is not required.'
-            : 'secureFile requires built-in node:sqlite on macOS, Linux or Android. Disable secureFile only if trusted-parent custody is not required.',
+            : 'secureFile requires built-in node:sqlite on macOS, Linux, Android or iOS. Disable secureFile only if trusted-parent custody is not required.',
       },
     );
   }
