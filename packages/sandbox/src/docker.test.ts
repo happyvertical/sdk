@@ -560,7 +560,8 @@ describe('DockerSandboxBackend', () => {
       cliRunner.run(
         [
           '-e',
-          `const fs=require('fs'); process.on('SIGTERM',()=>{}); fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(()=>{},1000);`,
+          'const fs=require("fs"); process.on("SIGTERM",()=>{}); fs.writeFileSync(process.argv[1], String(process.pid)); setInterval(()=>{},1000);',
+          pidFile,
         ],
         { signal: abortCtrl.signal },
       ),
