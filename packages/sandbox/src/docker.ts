@@ -19,6 +19,7 @@ import {
   invalid,
   KEEPALIVE_COMMAND,
   OutputQueue,
+  ReadyGate,
   relativePath,
   selectorPattern,
   validateAbsoluteCanonicalPath,
@@ -151,6 +152,7 @@ export interface DockerSandboxRecord {
   request: SandboxStartRequest;
   profile: NormalizedDockerProfile;
   containerName: string;
+  containerId?: string;
   processPending?: boolean;
   state: 'dispatching' | 'active' | 'stopping' | 'stopped';
 }
@@ -409,6 +411,13 @@ function normalizeProfile(
   ) {
     invalid();
   }
+  const readOnlyRootfs = profile.readOnlyRootfs === true;
+  const workspaceTmpfs = profile.workspaceTmpfs !== false;
+  const ids = parseUserIds(user);
+  if ((workspaceTmpfs || readOnlyRootfs) && (!ids.uid || !ids.gid)) {
+    // Named users cannot be mapped to host uid/gid tmpfs ownership without passwd lookup.
+    invalid();
+  }
   const network = profile.network ?? 'none';
   const allowEgress = profile.allowEgress === true;
   if (typeof network !== 'string' || !dockerNamePattern.test(network)) {
@@ -461,8 +470,8 @@ function normalizeProfile(
     memoryLimit,
     cpus,
     pidsLimit,
-    readOnlyRootfs: profile.readOnlyRootfs === true,
-    workspaceTmpfs: profile.workspaceTmpfs !== false,
+    readOnlyRootfs,
+    workspaceTmpfs,
     command: [...command],
     ...(helperExecutable ? { helperExecutable } : {}),
     shellExecutable,
@@ -535,12 +544,26 @@ function parseUserIds(user: string): { uid?: string; gid?: string } {
   return { uid: match[1], gid: match[2] ?? match[1] };
 }
 
-function isNotFoundStderr(stderr: Uint8Array): boolean {
+function isMissingContainerStderr(
+  stderr: Uint8Array,
+  containerName: string,
+): boolean {
   const text = Buffer.from(stderr).toString('utf8').toLowerCase();
+  const name = containerName.toLowerCase();
+  if (
+    text.includes('cannot connect to the docker daemon') ||
+    text.includes('is the docker daemon running') ||
+    text.includes('docker.sock') ||
+    text.includes('dial unix') ||
+    text.includes('no such file or directory')
+  ) {
+    return false;
+  }
   return (
-    text.includes('no such') ||
-    text.includes('not found') ||
-    text.includes('does not exist')
+    text.includes(`no such container: ${name}`) ||
+    text.includes(`no such object: ${name}`) ||
+    text.includes(`no such container`) ||
+    text.includes(`no such object`)
   );
 }
 
@@ -631,7 +654,17 @@ export function createDockerSandboxBackend(
       labels['com.happyvertical.sandbox.idempotency_key'] !==
         record.request.idempotencyKey ||
       labels['com.happyvertical.sandbox.fingerprint'] !==
-        fingerprint(record.request)
+        fingerprint(record.request) ||
+      labels['com.happyvertical.sandbox.profile_digest'] !==
+        digest(record.profile)
+    ) {
+      denied();
+    }
+    if (
+      typeof inspected.Id === 'string' &&
+      inspected.Id.length > 0 &&
+      record.containerId &&
+      inspected.Id !== record.containerId
     ) {
       denied();
     }
@@ -647,7 +680,9 @@ export function createDockerSandboxBackend(
       deadline,
     );
     if (result.exitCode !== 0) {
-      if (isNotFoundStderr(result.stderr)) return undefined;
+      if (isMissingContainerStderr(result.stderr, record.containerName)) {
+        return undefined;
+      }
       throw new SandboxError('unavailable');
     }
     let parsed: unknown;
@@ -690,7 +725,10 @@ export function createDockerSandboxBackend(
     const existing = await inspectContainer(record, handleId, deadline);
     if (!existing) return;
     const rm = await runBounded(['rm', '-f', record.containerName], deadline);
-    if (rm.exitCode !== 0 && !isNotFoundStderr(rm.stderr)) {
+    if (
+      rm.exitCode !== 0 &&
+      !isMissingContainerStderr(rm.stderr, record.containerName)
+    ) {
       throw new SandboxError('cleanup');
     }
     const after = await inspectContainer(record, handleId, deadline);
@@ -758,7 +796,6 @@ export function createDockerSandboxBackend(
   ): Promise<void> {
     const killArgv = buildKillExecArgv({
       shellExecutable: record.profile.shellExecutable,
-      execStateDir: record.profile.execStateDir,
       execId,
     });
     const deadline = Date.now() + lifecycleMs;
@@ -766,7 +803,10 @@ export function createDockerSandboxBackend(
       ['exec', record.containerName, ...killArgv],
       deadline,
     );
-    if (result.exitCode !== 0 && !isNotFoundStderr(result.stderr)) {
+    if (
+      result.exitCode !== 0 &&
+      !isMissingContainerStderr(result.stderr, record.containerName)
+    ) {
       throw new SandboxError('cleanup');
     }
   }
@@ -872,6 +912,8 @@ export function createDockerSandboxBackend(
           `com.happyvertical.sandbox.idempotency_key=${safeRequest.idempotencyKey}`,
           '--label',
           `com.happyvertical.sandbox.fingerprint=${fingerprint(safeRequest)}`,
+          '--label',
+          `com.happyvertical.sandbox.profile_digest=${digest(profile)}`,
         ];
         if (profile.readOnlyRootfs) {
           runArgs.push(
@@ -921,6 +963,9 @@ export function createDockerSandboxBackend(
             throw new SandboxError('unavailable');
           }
           if (isContainerRunning(inspected)) {
+            if (typeof inspected.Id === 'string' && inspected.Id.length > 0) {
+              record.containerId = inspected.Id;
+            }
             record.state = 'active';
             await save(record);
             return handle;
@@ -1001,6 +1046,7 @@ export function createDockerSandboxBackend(
 
       const stdout = new OutputQueue(maxBufferedBytes);
       const stderr = new OutputQueue(maxBufferedBytes);
+      const readyGate = trackForeground ? new ReadyGate(execId) : undefined;
       let totalBytes = 0;
       let settled = false;
       let writing = false;
@@ -1029,6 +1075,7 @@ export function createDockerSandboxBackend(
         if (settled) return Promise.resolve();
         settled = true;
         clearTimeout(deadlineTimer);
+        readyGate?.fail(reason);
         stdout.end(reason);
         stderr.end(reason);
         cleanupPromise = (async () => {
@@ -1059,19 +1106,31 @@ export function createDockerSandboxBackend(
         void fail(new SandboxError('timeout'));
       }, timeoutMs);
 
+      const emitChunk = (queue: OutputQueue, bytes: Uint8Array) => {
+        totalBytes += bytes.byteLength;
+        if (totalBytes > maxOutputBytes) {
+          throw new SandboxError('output-limit');
+        }
+        queue.push(bytes);
+      };
+
       const pump = async (
         source: AsyncIterable<Uint8Array>,
         queue: OutputQueue,
+        gate?: ReadyGate,
       ) => {
         for await (const chunk of source) {
           if (settled) return;
           const bytes =
             chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
-          totalBytes += bytes.length;
-          if (totalBytes > maxOutputBytes) {
-            throw new SandboxError('output-limit');
+          if (gate) {
+            gate.push(bytes, (filtered) => emitChunk(queue, filtered));
+          } else {
+            emitChunk(queue, bytes);
           }
-          queue.push(bytes);
+        }
+        if (gate) {
+          gate.flush((filtered) => emitChunk(queue, filtered));
         }
         queue.end();
       };
@@ -1080,13 +1139,27 @@ export function createDockerSandboxBackend(
         try {
           const [, , code] = await Promise.all([
             pump(spawned.stdout, stdout),
-            pump(spawned.stderr, stderr),
+            pump(spawned.stderr, stderr, readyGate),
             spawned.exit,
           ]);
           if (settled) return;
+          try {
+            await releaseForegroundLock();
+          } catch {
+            if (!settled) {
+              settled = true;
+              clearTimeout(deadlineTimer);
+              const err = new SandboxError('cleanup');
+              readyGate?.fail(err);
+              stdout.end(err);
+              stderr.end(err);
+              rejectExit(err);
+            }
+            return;
+          }
+          if (settled) return;
           settled = true;
           clearTimeout(deadlineTimer);
-          await releaseForegroundLock();
           resolveExit({
             exitCode: code,
             durationMs: Date.now() - started,
@@ -1159,6 +1232,10 @@ export function createDockerSandboxBackend(
       };
       void proc.wait().then(retire, retire);
 
+      if (readyGate) {
+        await readyGate.promise;
+      }
+
       return proc;
     });
   }
@@ -1181,7 +1258,6 @@ export function createDockerSandboxBackend(
         return {
           execArgs: buildExecWrapperArgv({
             shellExecutable: record.profile.shellExecutable,
-            execStateDir: record.profile.execStateDir,
             execId,
             workspaceRoot: record.profile.workspaceRoot,
             cwdRelative: '.',
@@ -1193,7 +1269,6 @@ export function createDockerSandboxBackend(
       return {
         execArgs: buildExecWrapperArgv({
           shellExecutable: record.profile.shellExecutable,
-          execStateDir: record.profile.execStateDir,
           execId,
           workspaceRoot: record.profile.workspaceRoot,
           cwdRelative: cwdRel,
@@ -1250,6 +1325,7 @@ export function createDockerSandboxBackend(
       const result = await collectProcess(proc);
       if (result.exitCode === 13) denied();
       if (result.exitCode === 14) throw new SandboxError('output-limit');
+      if (result.exitCode === 15) throw new SandboxError('unavailable');
       if (result.exitCode !== 0) throw new SandboxError('command-failed');
       return result.stdout;
     },
@@ -1281,6 +1357,7 @@ export function createDockerSandboxBackend(
       );
       const result = await collectProcess(proc, bytes);
       if (result.exitCode === 13) denied();
+      if (result.exitCode === 15) throw new SandboxError('unavailable');
       if (result.exitCode !== 0) throw new SandboxError('command-failed');
     },
     async status(handle): Promise<SandboxStatus> {

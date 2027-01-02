@@ -147,6 +147,84 @@ export function createExecId(): string {
   return randomBytes(8).toString('hex');
 }
 
+export function readyBanner(execId: string): string {
+  return `__HV_READY_${execId}__\n`;
+}
+
+/** Filters the internal startup readiness banner line from an exec stderr stream. */
+export class ReadyGate {
+  private readonly expected: Uint8Array;
+  private matched = false;
+  private buffer = Buffer.alloc(0);
+  private settled = false;
+  private resolveReady!: () => void;
+  private rejectReady!: (error: SandboxError) => void;
+  readonly promise: Promise<void>;
+
+  constructor(execId: string) {
+    this.expected = Buffer.from(readyBanner(execId), 'utf8');
+    this.promise = new Promise<void>((res, rej) => {
+      this.resolveReady = res;
+      this.rejectReady = rej;
+    });
+    void this.promise.catch(() => {});
+  }
+
+  push(chunk: Uint8Array, emit: (bytes: Uint8Array) => void) {
+    if (this.matched) {
+      if (chunk.byteLength > 0) emit(chunk);
+      return;
+    }
+    this.buffer = Buffer.concat([this.buffer, chunk]);
+    if (this.buffer.length < this.expected.length) {
+      // If a non-matching prefix already contains newline or differs before banner completes, pass through.
+      const prefix = this.expected.subarray(0, this.buffer.length);
+      if (!this.buffer.equals(prefix)) {
+        this.matched = true;
+        const flushed = this.buffer;
+        this.buffer = Buffer.alloc(0);
+        this.finish();
+        if (flushed.byteLength > 0) emit(new Uint8Array(flushed));
+      }
+      return;
+    }
+    this.matched = true;
+    if (this.buffer.subarray(0, this.expected.length).equals(this.expected)) {
+      const rest = this.buffer.subarray(this.expected.length);
+      this.buffer = Buffer.alloc(0);
+      this.finish();
+      if (rest.byteLength > 0) emit(new Uint8Array(rest));
+      return;
+    }
+    const flushed = this.buffer;
+    this.buffer = Buffer.alloc(0);
+    this.finish();
+    if (flushed.byteLength > 0) emit(new Uint8Array(flushed));
+  }
+
+  flush(emit: (bytes: Uint8Array) => void) {
+    if (!this.matched && this.buffer.byteLength > 0) {
+      const flushed = this.buffer;
+      this.buffer = Buffer.alloc(0);
+      this.matched = true;
+      emit(new Uint8Array(flushed));
+    }
+    this.finish();
+  }
+
+  fail(error: SandboxError) {
+    if (this.settled) return;
+    this.settled = true;
+    this.rejectReady(error);
+  }
+
+  private finish() {
+    if (this.settled) return;
+    this.settled = true;
+    this.resolveReady();
+  }
+}
+
 export function createInMemorySandboxJournal<
   TRecord,
 >(): SandboxJournal<TRecord> {
@@ -286,11 +364,9 @@ export const KEEPALIVE_COMMAND: readonly string[] = [
 
 const EXEC_WRAPPER_SCRIPT = `
 exec_id=$1
-state_dir=$2
-ws_root=$3
-cwd_rel=$4
-shift 4
-pidf="\${state_dir}/.hv-exec-\${exec_id}.pid"
+ws_root=$2
+cwd_rel=$3
+shift 3
 canon_root=$(cd -- "$ws_root" 2>/dev/null && pwd -P) || exit 13
 if [ -n "$cwd_rel" ] && [ "$cwd_rel" != "." ]; then
   cur=$canon_root
@@ -317,36 +393,70 @@ if [ -n "$cwd_rel" ] && [ "$cwd_rel" != "." ]; then
 else
   cd -- "$canon_root" 2>/dev/null || exit 126
 fi
-cleanup() {
-  rm -f -- "$pidf" 2>/dev/null || true
-}
-trap cleanup EXIT
-printf '%s\\n' "$$" > "$pidf" 2>/dev/null || true
 exec 3<&0
+printf '__HV_READY_%s__\\n' "$exec_id" >&2
 "$@" <&3 3<&- &
 child=$!
 exec 3<&-
-printf '%s\\n' "$$ $child" > "$pidf" 2>/dev/null || true
-trap 'kill -TERM -- "$child" 2>/dev/null || true' TERM INT
+trap 'kill -TERM "$child" 2>/dev/null || true' TERM INT
 wait "$child"
 `.trim();
 
+// Uses kernel-owned /proc (Linux) or ps (macOS fixtures) rather than any workload-writable PID file,
+// and omits `--` from `kill` for strict compatibility with Debian/Ubuntu `dash`.
 const KILL_EXEC_SCRIPT = `
 exec_id=$1
-state_dir=$2
-pidf="\${state_dir}/.hv-exec-\${exec_id}.pid"
+case "$exec_id" in
+  ""|*[!0-9a-fA-F]*) exit 1 ;;
+esac
+
+find_wrapper_pids() {
+  if [ -d /proc ]; then
+    for c in /proc/[0-9]*/cmdline; do
+      [ -r "$c" ] || continue
+      p=\${c#/proc/}
+      p=\${p%%/*}
+      [ "$p" = "$$" ] && continue
+      cmd=$(tr '\\0' ' ' < "$c" 2>/dev/null || true)
+      case "$cmd" in
+        *"hv-kill"*) continue ;;
+        *"hv-exec $exec_id "*) printf '%s ' "$p" ;;
+      esac
+    done
+  elif command -v ps >/dev/null 2>&1; then
+    ps -ax -o pid=,ppid=,command= 2>/dev/null | while IFS= read -r line; do
+      set -- $line
+      p=$1
+      [ -n "$p" ] || continue
+      [ "$p" = "$$" ] && continue
+      case "$line" in
+        *"hv-kill"*) continue ;;
+        *"hv-exec $exec_id "*) printf '%s ' "$p" ;;
+      esac
+    done
+  fi
+}
+
 collect_tree() {
   queue=$1
   all=""
   while [ -n "$queue" ]; do
     next=""
     for parent in $queue; do
-      all="$all $parent"
+      case "$parent" in
+        ""|*[!0-9]*) continue ;;
+      esac
+      [ "$parent" -gt 1 ] || continue
+      case " $all " in
+        *" $parent "*) ;;
+        *) all="$all $parent" ;;
+      esac
       if [ -d /proc ]; then
         for s in /proc/[0-9]*/stat; do
           [ -r "$s" ] || continue
           pid=\${s#/proc/}
           pid=\${pid%%/*}
+          [ "$pid" = "$$" ] && continue
           line=$(cat "$s" 2>/dev/null) || continue
           rest=\${line##*) }
           set -- $rest
@@ -360,6 +470,7 @@ collect_tree() {
       elif command -v pgrep >/dev/null 2>&1; then
         children=$(pgrep -P "$parent" 2>/dev/null || true)
         for pid in $children; do
+          [ "$pid" = "$$" ] && continue
           case " $all $next " in
             *" $pid "*) ;;
             *) next="$next $pid" ;;
@@ -371,131 +482,202 @@ collect_tree() {
   done
   printf '%s\\n' "$all"
 }
-sh_pid=""
-child_pid=""
-if [ -r "$pidf" ]; then
-  read -r sh_pid child_pid < "$pidf" 2>/dev/null || true
-  rm -f -- "$pidf" 2>/dev/null || true
-elif [ -d /proc ]; then
-  for c in /proc/[0-9]*/cmdline; do
-    [ -r "$c" ] || continue
-    if tr '\\0' ' ' < "$c" 2>/dev/null | grep -Fq -- "hv-exec $exec_id "; then
-      sh_pid=\${c#/proc/}
-      sh_pid=\${sh_pid%%/*}
-      break
-    fi
-  done
-fi
-roots=""
-[ -n "$child_pid" ] && roots="$roots $child_pid"
-[ -n "$sh_pid" ] && roots="$roots $sh_pid"
+
+roots=$(find_wrapper_pids)
 if [ -n "$roots" ]; then
   pids=$(collect_tree "$roots")
   for p in $pids; do
-    kill -TERM -- "$p" 2>/dev/null || true
+    case "$p" in
+      ""|*[!0-9]*) continue ;;
+    esac
+    [ "$p" -gt 1 ] || continue
+    kill -TERM "$p" 2>/dev/null || true
   done
   sleep 0.05 2>/dev/null || sleep 1
   for p in $pids; do
-    kill -KILL -- "$p" 2>/dev/null || true
+    case "$p" in
+      ""|*[!0-9]*) continue ;;
+    esac
+    [ "$p" -gt 1 ] || continue
+    kill -KILL "$p" 2>/dev/null || true
   done
+  attempt=0
+  while [ "$attempt" -lt 10 ]; do
+    alive=""
+    for p in $pids; do
+      case "$p" in
+        ""|*[!0-9]*) continue ;;
+      esac
+      [ "$p" -gt 1 ] || continue
+      if kill -0 "$p" 2>/dev/null; then
+        alive="$alive $p"
+      fi
+    done
+    [ -z "$alive" ] && exit 0
+    for p in $alive; do
+      kill -KILL "$p" 2>/dev/null || true
+    done
+    sleep 0.05 2>/dev/null || sleep 1
+    attempt=$((attempt + 1))
+  done
+  exit 1
 fi
+exit 0
+`.trim();
+
+// Uses POSIX dir_fd (openat) + O_NOFOLLOW + fstat to prevent symlink TOCTOU swaps.
+// Fails closed with exit 15 if python3 is unavailable and no helperExecutable is configured.
+const PYTHON_READ_SCRIPT = `
+import errno, os, stat, sys
+ws_root, rel_path, max_bytes = sys.argv[1], sys.argv[2], int(sys.argv[3])
+dir_flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0)
+cur_fd = None
+try:
+    cur_fd = os.open(ws_root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    if not stat.S_ISDIR(os.fstat(cur_fd).st_mode):
+        sys.exit(13)
+    parts = [p for p in rel_path.split("/") if p and p != "."]
+    if not parts:
+        sys.exit(13)
+    for seg in parts[:-1]:
+        if seg == "..":
+            sys.exit(13)
+        nxt = os.open(seg, dir_flags, dir_fd=cur_fd)
+        if not stat.S_ISDIR(os.fstat(nxt).st_mode):
+            os.close(nxt)
+            sys.exit(13)
+        os.close(cur_fd)
+        cur_fd = nxt
+    leaf = parts[-1]
+    if leaf == "..":
+        sys.exit(13)
+    leaf_fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=cur_fd)
+    try:
+        st = os.fstat(leaf_fd)
+        if not stat.S_ISREG(st.st_mode):
+            sys.exit(13)
+        if st.st_size > max_bytes:
+            sys.exit(14)
+        total = 0
+        with os.fdopen(leaf_fd, "rb", closefd=False) as f:
+            while True:
+                chunk = f.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    sys.exit(14)
+                sys.stdout.buffer.write(chunk)
+        sys.stdout.buffer.flush()
+    finally:
+        os.close(leaf_fd)
+except OSError as e:
+    if e.errno in (errno.ELOOP, errno.ENOTDIR, errno.EACCES, errno.EPERM):
+        sys.exit(13)
+    if e.errno == errno.ENOENT:
+        sys.exit(2)
+    sys.exit(1)
+finally:
+    if cur_fd is not None:
+        try:
+            os.close(cur_fd)
+        except OSError:
+            pass
+`.trim();
+
+const PYTHON_WRITE_SCRIPT = `
+import errno, os, stat, sys
+ws_root, rel_dir, file_name, exec_id = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+dir_flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_DIRECTORY", 0)
+cur_fd = None
+tmp_name = f".hv-write-{exec_id}-{os.getpid()}.tmp"
+tmp_created = False
+try:
+    cur_fd = os.open(ws_root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    if not stat.S_ISDIR(os.fstat(cur_fd).st_mode):
+        sys.exit(13)
+    if rel_dir not in ("", "."):
+        for seg in [p for p in rel_dir.split("/") if p and p != "."]:
+            if seg == "..":
+                sys.exit(13)
+            try:
+                nxt = os.open(seg, dir_flags, dir_fd=cur_fd)
+            except OSError as e:
+                if e.errno != errno.ENOENT:
+                    raise
+                try:
+                    os.mkdir(seg, 0o755, dir_fd=cur_fd)
+                except FileExistsError:
+                    pass
+                nxt = os.open(seg, dir_flags, dir_fd=cur_fd)
+            if not stat.S_ISDIR(os.fstat(nxt).st_mode):
+                os.close(nxt)
+                sys.exit(13)
+            os.close(cur_fd)
+            cur_fd = nxt
+    if file_name in ("", ".", ".."):
+        sys.exit(13)
+    try:
+        existing_st = os.lstat(file_name, dir_fd=cur_fd)
+        if stat.S_ISLNK(existing_st.st_mode) or not stat.S_ISREG(existing_st.st_mode):
+            sys.exit(13)
+    except FileNotFoundError:
+        pass
+    tmp_fd = os.open(tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=cur_fd)
+    tmp_created = True
+    try:
+        while True:
+            chunk = sys.stdin.buffer.read(65536)
+            if not chunk:
+                break
+            view = memoryview(chunk)
+            written = 0
+            while written < len(view):
+                written += os.write(tmp_fd, view[written:])
+        os.fsync(tmp_fd)
+    finally:
+        os.close(tmp_fd)
+    try:
+        existing_st = os.lstat(file_name, dir_fd=cur_fd)
+        if stat.S_ISLNK(existing_st.st_mode) or not stat.S_ISREG(existing_st.st_mode):
+            sys.exit(13)
+    except FileNotFoundError:
+        pass
+    os.replace(tmp_name, file_name, src_dir_fd=cur_fd, dst_dir_fd=cur_fd)
+    tmp_created = False
+except OSError as e:
+    if e.errno in (errno.ELOOP, errno.ENOTDIR, errno.EISDIR, errno.EACCES, errno.EPERM):
+        sys.exit(13)
+    sys.exit(1)
+finally:
+    if tmp_created and cur_fd is not None:
+        try:
+            os.unlink(tmp_name, dir_fd=cur_fd)
+        except OSError:
+            pass
+    if cur_fd is not None:
+        try:
+            os.close(cur_fd)
+        except OSError:
+            pass
 `.trim();
 
 const READ_FILE_SCRIPT = `
-ws_root=$1
-rel_path=$2
-max_bytes=$3
-canon_root=$(cd -- "$ws_root" 2>/dev/null && pwd -P) || exit 13
-cur=$canon_root
-set -f
-old_ifs=$IFS
-IFS=/
-for seg in $rel_path; do
-  [ -n "$seg" ] || continue
-  cur="$cur/$seg"
-  if [ -L "$cur" ]; then
-    IFS=$old_ifs
-    set +f
-    exit 13
-  fi
-done
-IFS=$old_ifs
-set +f
-[ -e "$cur" ] || exit 2
-[ -f "$cur" ] || exit 13
-canon_dir=$(cd -- "$(dirname -- "$cur")" 2>/dev/null && pwd -P) || exit 13
-case "$canon_dir" in
-  "$canon_root"|"$canon_root"/*) ;;
-  *) exit 13 ;;
-esac
-size=$(wc -c < "$cur" 2>/dev/null) || exit 1
-size=$(printf '%s' "$size" | tr -d '[:space:]')
-if [ -n "$max_bytes" ] && [ "$size" -gt "$max_bytes" ] 2>/dev/null; then
-  exit 14
+if command -v python3 >/dev/null 2>&1; then
+  exec python3 -c "$1" "$2" "$3" "$4"
 fi
-exec cat -- "$cur"
+exit 15
 `.trim();
 
 const WRITE_FILE_SCRIPT = `
-ws_root=$1
-rel_dir=$2
-file_name=$3
-exec_id=$4
-canon_root=$(cd -- "$ws_root" 2>/dev/null && pwd -P) || exit 13
-cur=$canon_root
-if [ "$rel_dir" != "." ] && [ -n "$rel_dir" ]; then
-  set -f
-  old_ifs=$IFS
-  IFS=/
-  for seg in $rel_dir; do
-    [ -n "$seg" ] || continue
-    cur="$cur/$seg"
-    if [ -L "$cur" ]; then
-      IFS=$old_ifs
-      set +f
-      exit 13
-    fi
-    if [ -e "$cur" ]; then
-      if [ ! -d "$cur" ]; then
-        IFS=$old_ifs
-        set +f
-        exit 13
-      fi
-    else
-      mkdir -- "$cur" || {
-        IFS=$old_ifs
-        set +f
-        exit 1
-      }
-    fi
-  done
-  IFS=$old_ifs
-  set +f
+if command -v python3 >/dev/null 2>&1; then
+  exec python3 -c "$1" "$2" "$3" "$4" "$5"
 fi
-canon_dir=$(cd -- "$cur" 2>/dev/null && pwd -P) || exit 13
-case "$canon_dir" in
-  "$canon_root"|"$canon_root"/*) ;;
-  *) exit 13 ;;
-esac
-target="$canon_dir/$file_name"
-if [ -L "$target" ]; then
-  exit 13
-fi
-if [ -e "$target" ] && [ ! -f "$target" ]; then
-  exit 13
-fi
-tmp="$canon_dir/.hv-write-\${exec_id}-$$.tmp"
-cleanup() {
-  rm -f -- "$tmp" 2>/dev/null || true
-}
-trap cleanup EXIT
-cat > "$tmp" || exit 1
-mv -f -- "$tmp" "$target" || exit 1
+exit 15
 `.trim();
 
 export function buildExecWrapperArgv(options: {
   shellExecutable: string;
-  execStateDir: string;
   execId: string;
   workspaceRoot: string;
   cwdRelative: string;
@@ -507,7 +689,6 @@ export function buildExecWrapperArgv(options: {
     EXEC_WRAPPER_SCRIPT,
     'hv-exec',
     options.execId,
-    options.execStateDir,
     options.workspaceRoot,
     options.cwdRelative,
     ...options.argv,
@@ -516,7 +697,6 @@ export function buildExecWrapperArgv(options: {
 
 export function buildKillExecArgv(options: {
   shellExecutable: string;
-  execStateDir: string;
   execId: string;
 }): string[] {
   return [
@@ -525,7 +705,6 @@ export function buildKillExecArgv(options: {
     KILL_EXEC_SCRIPT,
     'hv-kill',
     options.execId,
-    options.execStateDir,
   ];
 }
 
@@ -540,6 +719,7 @@ export function buildReadFileArgv(options: {
     '-c',
     READ_FILE_SCRIPT,
     'hv-read',
+    PYTHON_READ_SCRIPT,
     options.workspaceRoot,
     options.relPath,
     String(options.maxBytes),
@@ -557,6 +737,7 @@ export function buildWriteFileArgv(options: {
     '-c',
     WRITE_FILE_SCRIPT,
     'hv-write',
+    PYTHON_WRITE_SCRIPT,
     options.workspaceRoot,
     dirname(options.relPath),
     basename(options.relPath),

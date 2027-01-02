@@ -36,9 +36,19 @@ function createFakeKubernetesHost(workspaceDir: string, stateDir: string) {
   let denyDelete = false;
   let stallHandshake = false;
   let lastLogQuery: string | undefined;
+  let uidSeq = 0;
 
-  const translateArg = (arg: string) =>
-    arg.replaceAll('/workspace', workspaceDir).replaceAll('/tmp', stateDir);
+  const translateArg = (arg: string) => {
+    if (arg === '/workspace') return workspaceDir;
+    if (arg.startsWith('/workspace/')) {
+      return `${workspaceDir}${arg.slice('/workspace'.length)}`;
+    }
+    if (arg === '/tmp') return stateDir;
+    if (arg.startsWith('/tmp/')) {
+      return `${stateDir}${arg.slice('/tmp'.length)}`;
+    }
+    return arg;
+  };
 
   const transport: KubernetesTransport = {
     async request(method, path, signal, body) {
@@ -55,6 +65,7 @@ function createFakeKubernetesHost(workspaceDir: string, stateDir: string) {
         const manifest = structuredClone(body as Record<string, unknown>);
         const metadata = manifest.metadata as Record<string, unknown>;
         const name = metadata.name as string;
+        metadata.uid = `pod-uid-${++uidSeq}`;
         if (pods.has(name)) {
           return {
             status: 409,
@@ -452,5 +463,47 @@ describe('KubernetesSandboxBackend', () => {
     });
     expect(Buffer.from(res.stdout).toString().trim()).toBe('recovered');
     await backend.stop(handle);
+  });
+
+  it('rejects stale profile reconciliation and settles wait() on journal release failure', async () => {
+    const first = await setup();
+    const h1 = await first.backend.start(baseRequest);
+    const second = createKubernetesSandboxBackend({
+      transport: first.host.transport,
+      profiles: {
+        'node-pod': {
+          namespace: 'sandbox-ns',
+          image: 'node:22-alpine',
+          readOnlyRootFilesystem: false,
+        },
+      },
+      authorize: async () => true,
+    });
+    await expect(second.start(baseRequest)).rejects.toMatchObject({
+      code: 'denied',
+    });
+    await first.backend.stop(h1);
+
+    let failRelease = false;
+    const records = new Map<string, any>();
+    const flaky = await setup({
+      journal: {
+        async withLock(id, action) {
+          if (failRelease) throw new Error('custody failed');
+          return action(structuredClone(records.get(id)), async (rec) => {
+            records.set(id, structuredClone(rec));
+          });
+        },
+      },
+    });
+    const hFlaky = await flaky.backend.start(baseRequest);
+    const proc = await flaky.backend.openProcess(hFlaky, {
+      executable: '/bin/sh',
+      argv: ['-c', 'sleep 0.05'],
+    });
+    failRelease = true;
+    await expect(proc.wait()).rejects.toMatchObject({ code: 'cleanup' });
+    failRelease = false;
+    await flaky.backend.stop(hFlaky);
   });
 });

@@ -19,6 +19,7 @@ import {
   KEEPALIVE_COMMAND,
   OutputQueue,
   object,
+  ReadyGate,
   relativePath,
   selectorPattern,
   validateAbsoluteCanonicalPath,
@@ -116,6 +117,7 @@ export interface KubernetesSandboxRecord {
   request: SandboxStartRequest;
   profile: NormalizedKubernetesProfile;
   podName: string;
+  podUid?: string;
   processPending?: boolean;
   state: 'dispatching' | 'active' | 'stopping' | 'stopped';
 }
@@ -333,6 +335,7 @@ function buildPodManifest(
         'happyvertical.com/scope-id': request.scopeId,
         'happyvertical.com/idempotency-key': request.idempotencyKey,
         'happyvertical.com/request-fingerprint': fingerprint(request),
+        'happyvertical.com/profile-digest': digest(profile),
       },
     },
     spec: {
@@ -504,7 +507,16 @@ export function createKubernetesSandboxBackend(
       annotations['happyvertical.com/idempotency-key'] !==
         record.request.idempotencyKey ||
       annotations['happyvertical.com/request-fingerprint'] !==
-        fingerprint(record.request)
+        fingerprint(record.request) ||
+      annotations['happyvertical.com/profile-digest'] !== digest(record.profile)
+    ) {
+      denied();
+    }
+    if (
+      typeof metadata.uid === 'string' &&
+      metadata.uid.length > 0 &&
+      record.podUid &&
+      metadata.uid !== record.podUid
     ) {
       denied();
     }
@@ -709,7 +721,6 @@ export function createKubernetesSandboxBackend(
   ): Promise<void> {
     const killArgv = buildKillExecArgv({
       shellExecutable: record.profile.shellExecutable,
-      execStateDir: record.profile.execStateDir,
       execId,
     });
     const code = await runOneShotExec(record, killArgv, lifecycleMs).catch(
@@ -810,6 +821,10 @@ export function createKubernetesSandboxBackend(
             throw new SandboxError('unavailable');
           }
           if (isPodRunning(pod, record)) {
+            const metadata = object(pod.metadata);
+            if (typeof metadata.uid === 'string' && metadata.uid.length > 0) {
+              record.podUid = metadata.uid;
+            }
             record.state = 'active';
             await save(record);
             return handle;
@@ -866,6 +881,10 @@ export function createKubernetesSandboxBackend(
           buildExecPath(record, execArgs),
           handshakeMs,
         );
+        if (socket.protocol && socket.protocol !== 'v5.channel.k8s.io') {
+          socket.close();
+          throw new SandboxError('protocol');
+        }
       } catch (error) {
         if (trackForeground) {
           await killForegroundExec(record, execId).catch(() => {});
@@ -877,6 +896,7 @@ export function createKubernetesSandboxBackend(
 
       const stdout = new OutputQueue(maxBufferedBytes);
       const stderr = new OutputQueue(maxBufferedBytes);
+      const readyGate = trackForeground ? new ReadyGate(execId) : undefined;
       let settled = false;
       let writing = false;
       let inputClosed = false;
@@ -916,6 +936,7 @@ export function createKubernetesSandboxBackend(
         if (settled) return Promise.resolve();
         settled = true;
         closeSocket();
+        readyGate?.fail(reason);
         stdout.end(reason);
         stderr.end(reason);
         cleanupPromise = (async () => {
@@ -958,6 +979,14 @@ export function createKubernetesSandboxBackend(
         }
       }
 
+      const emitStreamChunk = (queue: OutputQueue, payload: Uint8Array) => {
+        totalBytes += payload.byteLength;
+        if (totalBytes > maxOutputBytes) {
+          throw new SandboxError('output-limit');
+        }
+        queue.push(payload);
+      };
+
       void (async () => {
         try {
           for await (const frame of socket.messages) {
@@ -967,19 +996,42 @@ export function createKubernetesSandboxBackend(
             }
             const channel = frame[0];
             const payload = frame.subarray(1);
-            if (channel === 1 || channel === 2) {
-              totalBytes += payload.byteLength;
-              if (totalBytes > maxOutputBytes) {
-                throw new SandboxError('output-limit');
+            if (channel === 1) {
+              emitStreamChunk(stdout, payload);
+            } else if (channel === 2) {
+              if (readyGate) {
+                readyGate.push(payload, (filtered) =>
+                  emitStreamChunk(stderr, filtered),
+                );
+              } else {
+                emitStreamChunk(stderr, payload);
               }
-              (channel === 1 ? stdout : stderr).push(payload);
             } else if (channel === 3) {
+              if (readyGate) {
+                readyGate.flush((filtered) =>
+                  emitStreamChunk(stderr, filtered),
+                );
+              }
               const exitCode = parseK8sStatusExitCode(payload);
+              try {
+                await releaseForegroundLock();
+              } catch {
+                if (!settled) {
+                  settled = true;
+                  closeSocket();
+                  const err = new SandboxError('cleanup');
+                  readyGate?.fail(err);
+                  stdout.end(err);
+                  stderr.end(err);
+                  rejectExit(err);
+                }
+                return;
+              }
+              if (settled) return;
               settled = true;
               stdout.end();
               stderr.end();
               closeSocket();
-              await releaseForegroundLock();
               resolveExit({
                 exitCode,
                 durationMs: Math.round(performance.now() - started),
@@ -1050,6 +1102,10 @@ export function createKubernetesSandboxBackend(
       };
       void proc.wait().then(retire, retire);
 
+      if (readyGate) {
+        await readyGate.promise;
+      }
+
       return proc;
     });
   }
@@ -1072,7 +1128,6 @@ export function createKubernetesSandboxBackend(
         return {
           execArgs: buildExecWrapperArgv({
             shellExecutable: record.profile.shellExecutable,
-            execStateDir: record.profile.execStateDir,
             execId,
             workspaceRoot: record.profile.workspaceRoot,
             cwdRelative: '.',
@@ -1084,7 +1139,6 @@ export function createKubernetesSandboxBackend(
       return {
         execArgs: buildExecWrapperArgv({
           shellExecutable: record.profile.shellExecutable,
-          execStateDir: record.profile.execStateDir,
           execId,
           workspaceRoot: record.profile.workspaceRoot,
           cwdRelative: cwdRel,
@@ -1141,6 +1195,7 @@ export function createKubernetesSandboxBackend(
       const result = await collectProcess(proc);
       if (result.exitCode === 13) denied();
       if (result.exitCode === 14) throw new SandboxError('output-limit');
+      if (result.exitCode === 15) throw new SandboxError('unavailable');
       if (result.exitCode !== 0) throw new SandboxError('command-failed');
       return result.stdout;
     },
@@ -1172,6 +1227,7 @@ export function createKubernetesSandboxBackend(
       );
       const result = await collectProcess(proc, bytes);
       if (result.exitCode === 13) denied();
+      if (result.exitCode === 15) throw new SandboxError('unavailable');
       if (result.exitCode !== 0) throw new SandboxError('command-failed');
     },
     async status(handle): Promise<SandboxStatus> {

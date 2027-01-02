@@ -23,17 +23,34 @@ const baseRequest: SandboxStartRequest = {
 function createFakeDockerHost(workspaceDir: string, stateDir: string) {
   const runCalls: string[][] = [];
   const spawnCalls: string[][] = [];
+  let failDaemonSocket = false;
+  let containerIdSeq = 0;
+
   const containers = new Map<
     string,
-    { labels: Record<string, string>; running: boolean; args: string[] }
+    {
+      id: string;
+      labels: Record<string, string>;
+      running: boolean;
+      args: string[];
+    }
   >();
   let failRun = false;
   let stallInspect = false;
   let failRm = false;
   let tamperLabels = false;
 
-  const translateArg = (arg: string) =>
-    arg.replaceAll('/workspace', workspaceDir).replaceAll('/tmp', stateDir);
+  const translateArg = (arg: string) => {
+    if (arg === '/workspace') return workspaceDir;
+    if (arg.startsWith('/workspace/')) {
+      return `${workspaceDir}${arg.slice('/workspace'.length)}`;
+    }
+    if (arg === '/tmp') return stateDir;
+    if (arg.startsWith('/tmp/')) {
+      return `${stateDir}${arg.slice('/tmp'.length)}`;
+    }
+    return arg;
+  };
 
   const runner: DockerRunner = {
     async run(args, options) {
@@ -56,7 +73,12 @@ function createFakeDockerHost(workspaceDir: string, stateDir: string) {
             labels[args[i + 1].slice(0, eq)] = args[i + 1].slice(eq + 1);
           }
         }
-        containers.set(name, { labels, running: true, args: [...args] });
+        containers.set(name, {
+          id: `cid-${++containerIdSeq}`,
+          labels,
+          running: true,
+          args: [...args],
+        });
         return {
           exitCode: 0,
           stdout: Buffer.from(`${name}\n`),
@@ -64,6 +86,15 @@ function createFakeDockerHost(workspaceDir: string, stateDir: string) {
         };
       }
       if (cmd === 'inspect') {
+        if (failDaemonSocket) {
+          return {
+            exitCode: 1,
+            stdout: new Uint8Array(),
+            stderr: Buffer.from(
+              'Cannot connect to the Docker daemon at unix:///var/run/docker.sock: no such file or directory',
+            ),
+          };
+        }
         if (stallInspect) {
           return new Promise<never>((_resolve, reject) => {
             options.signal.addEventListener('abort', () =>
@@ -91,6 +122,7 @@ function createFakeDockerHost(workspaceDir: string, stateDir: string) {
           stdout: Buffer.from(
             JSON.stringify([
               {
+                Id: entry.id,
                 Name: `/${name}`,
                 State: {
                   Running: entry.running,
@@ -202,6 +234,9 @@ function createFakeDockerHost(workspaceDir: string, stateDir: string) {
     },
     setTamperLabels(value: boolean) {
       tamperLabels = value;
+    },
+    setFailDaemonSocket(value: boolean) {
+      failDaemonSocket = value;
     },
   };
 }
@@ -317,6 +352,25 @@ describe('DockerSandboxBackend', () => {
       code: 'invalid',
     });
 
+    const { backend: namedUserWithTmpfs } = await setup({
+      profiles: { 'node-sandbox': { image: 'node:22-alpine', user: 'node' } },
+    });
+    await expect(namedUserWithTmpfs.start(baseRequest)).rejects.toMatchObject({
+      code: 'invalid',
+    });
+
+    const { backend: namedUserNoTmpfs } = await setup({
+      profiles: {
+        'node-sandbox': {
+          image: 'node:22-alpine',
+          user: 'node',
+          workspaceTmpfs: false,
+        },
+      },
+    });
+    const hNamed = await namedUserNoTmpfs.start(baseRequest);
+    await namedUserNoTmpfs.stop(hNamed);
+
     const { backend: sockMount } = await setup({
       resolveWorkspace: () => ({
         type: 'bind',
@@ -429,6 +483,59 @@ describe('DockerSandboxBackend', () => {
     expect(await backend.status(handle)).toBe('stopped');
   });
 
+  it('rejects daemon socket errors during stop, stale profile reconciliation, and settles wait() on journal release failure', async () => {
+    const { backend, host } = await setup();
+    const handle = await backend.start(baseRequest);
+    host.setFailDaemonSocket(true);
+    await expect(backend.stop(handle)).rejects.toMatchObject({
+      code: 'cleanup',
+    });
+    host.setFailDaemonSocket(false);
+    await backend.stop(handle);
+
+    // Changing profile behind same imageRef must not adopt an old live container.
+    const first = await setup();
+    const h1 = await first.backend.start(baseRequest);
+    const second = createDockerSandboxBackend({
+      runner: first.host.runner,
+      profiles: {
+        'node-sandbox': {
+          image: 'node:22-alpine',
+          workspaceRoot: '/workspace',
+          cpus: '2',
+        },
+      },
+      authorize: async () => true,
+    });
+    await expect(second.start(baseRequest)).rejects.toMatchObject({
+      code: 'denied',
+    });
+    await first.backend.stop(h1);
+
+    // Failing journal lock release after normal exit rejects wait() with 'cleanup' instead of hanging.
+    let failRelease = false;
+    const records = new Map<string, any>();
+    const flaky = await setup({
+      journal: {
+        async withLock(id, action) {
+          if (failRelease) throw new Error('disk full');
+          return action(structuredClone(records.get(id)), async (rec) => {
+            records.set(id, structuredClone(rec));
+          });
+        },
+      },
+    });
+    const hFlaky = await flaky.backend.start(baseRequest);
+    const proc = await flaky.backend.openProcess(hFlaky, {
+      executable: '/bin/sh',
+      argv: ['-c', 'sleep 0.05'],
+    });
+    failRelease = true;
+    await expect(proc.wait()).rejects.toMatchObject({ code: 'cleanup' });
+    failRelease = false;
+    await flaky.backend.stop(hFlaky);
+  });
+
   const liveDockerImage = process.env.SANDBOX_DOCKER_TEST_IMAGE;
   it.skipIf(!liveDockerImage)(
     'runs against real Docker daemon when SANDBOX_DOCKER_TEST_IMAGE is set',
@@ -452,10 +559,6 @@ describe('DockerSandboxBackend', () => {
       };
       const handle = await backend.start(req);
       try {
-        await backend.writeFile(handle, 'hello.txt', Buffer.from('docker-ok'));
-        const bytes = await backend.readFile(handle, 'hello.txt');
-        expect(Buffer.from(bytes).toString()).toBe('docker-ok');
-
         const bg = await backend.exec(handle, {
           executable: '/bin/sh',
           argv: ['-c', 'sleep 30 >/dev/null 2>&1 & echo $!'],
@@ -476,6 +579,24 @@ describe('DockerSandboxBackend', () => {
           argv: ['-c', `kill -0 ${bgPid}`],
         });
         expect(alive.exitCode).toBe(0);
+
+        const hasPython = await backend.exec(handle, {
+          executable: '/bin/sh',
+          argv: ['-c', 'command -v python3 >/dev/null 2>&1'],
+        });
+        if (hasPython.exitCode === 0) {
+          await backend.writeFile(
+            handle,
+            'hello.txt',
+            Buffer.from('docker-ok'),
+          );
+          const bytes = await backend.readFile(handle, 'hello.txt');
+          expect(Buffer.from(bytes).toString()).toBe('docker-ok');
+        } else {
+          await expect(
+            backend.writeFile(handle, 'hello.txt', Buffer.from('docker-ok')),
+          ).rejects.toMatchObject({ code: 'unavailable' });
+        }
       } finally {
         await backend.stop(handle);
       }

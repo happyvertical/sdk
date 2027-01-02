@@ -56,14 +56,14 @@ function fixtureTls() {
   }
 }
 
-async function createFixtureServer(tls?: { key: Buffer; cert: Buffer }) {
+async function createFixtureServer(
+  tls?: { key: Buffer; cert: Buffer },
+  negotiatedProtocol: string = 'v5.channel.k8s.io',
+) {
   const calls: { method?: string; path?: string; auth?: string }[] = [];
   const wsServer = new WebSocketServer({
     noServer: true,
-    handleProtocols: (protocols) =>
-      protocols.has('v5.channel.k8s.io')
-        ? 'v5.channel.k8s.io'
-        : 'v4.channel.k8s.io',
+    handleProtocols: () => negotiatedProtocol,
   });
   const server = tls ? createSecureServer(tls) : createServer();
   let onHttp = (_req: IncomingMessage, res: ServerResponse, _body: string) => {
@@ -241,6 +241,19 @@ describe('createKubernetesTransport', () => {
           /* consume */
         }
       })(),
+    ).rejects.toMatchObject({ code: 'protocol' });
+
+    const v4Srv = await createFixtureServer(undefined, 'v4.channel.k8s.io');
+    const v4Transport = createKubernetesTransport({
+      baseUrl: v4Srv.baseUrl,
+      allowInsecureLoopback: true,
+      resolveToken: () => token,
+    });
+    await expect(
+      v4Transport.openExec(
+        '/api/v1/namespaces/ns/pods/p1/exec?container=c&stdin=true&stdout=true&stderr=true&tty=false&command=sh',
+        signal(),
+      ),
     ).rejects.toMatchObject({ code: 'protocol' });
   });
 });

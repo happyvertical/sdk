@@ -573,11 +573,7 @@ export function createKubernetesTransport(
             skipUTF8Validation: false,
             closeTimeout: 1000,
           };
-          const ws = new WebSocket(
-            url,
-            ['v5.channel.k8s.io', 'v4.channel.k8s.io'],
-            wsOptions,
-          );
+          const ws = new WebSocket(url, ['v5.channel.k8s.io'], wsOptions);
           const socket = new BinaryExecSocket(ws, {
             maxMessage,
             maxBytes,
@@ -597,7 +593,14 @@ export function createKubernetesTransport(
             rejectSocket(error);
           };
           const abort = () => fail(new SandboxError('timeout'));
-          const disconnected = () => fail(new SandboxError('disconnected'));
+          const disconnected = (err?: Error) =>
+            fail(
+              new SandboxError(
+                err?.message?.toLowerCase().includes('subprotocol')
+                  ? 'protocol'
+                  : 'disconnected',
+              ),
+            );
           const unexpected = (
             _request: import('node:http').ClientRequest,
             response: import('node:http').IncomingMessage,
@@ -607,8 +610,15 @@ export function createKubernetesTransport(
           };
           const open = () => {
             cleanup();
-            if (deadline.aborted) fail(new SandboxError('timeout'));
-            else resolveSocket(socket);
+            if (deadline.aborted) {
+              fail(new SandboxError('timeout'));
+              return;
+            }
+            if (ws.protocol !== 'v5.channel.k8s.io') {
+              fail(new SandboxError('protocol'));
+              return;
+            }
+            resolveSocket(socket);
           };
           deadline.addEventListener('abort', abort, { once: true });
           ws.once('open', open);
