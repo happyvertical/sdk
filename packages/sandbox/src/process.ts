@@ -1,69 +1,10 @@
 import type { NomadExecSocket } from './nomad-types.js';
+import { frameBytes, OutputQueue } from './shared.js';
 import {
   SandboxError,
   type SandboxExit,
   type SandboxProcess,
 } from './types.js';
-
-const frameBytes = 16 * 1024;
-
-/** Single-consumer queue. A slow or abandoned consumer fails closed at the negotiated cap. */
-class OutputQueue implements AsyncIterable<Uint8Array> {
-  private chunks: Uint8Array[] = [];
-  private bytes = 0;
-  private ended = false;
-  private failure?: SandboxError;
-  private wake?: () => void;
-  private consumed = false;
-
-  constructor(private readonly maxBytes: number) {}
-
-  push(bytes: Uint8Array) {
-    if (this.ended) throw new SandboxError('protocol');
-    if (
-      this.bytes + bytes.length > this.maxBytes ||
-      this.chunks.length >= 1024
-    ) {
-      throw new SandboxError('output-limit');
-    }
-    if (bytes.length > 0) {
-      this.chunks.push(bytes);
-      this.bytes += bytes.length;
-      this.wake?.();
-    }
-  }
-
-  end(failure?: SandboxError) {
-    this.ended = true;
-    this.failure = failure;
-    if (failure) {
-      this.chunks = [];
-      this.bytes = 0;
-    }
-    this.wake?.();
-  }
-
-  async *[Symbol.asyncIterator]() {
-    if (this.consumed) throw new SandboxError('invalid');
-    this.consumed = true;
-    for (;;) {
-      const chunk = this.chunks.shift();
-      if (chunk) {
-        this.bytes -= chunk.length;
-        yield chunk;
-      } else if (this.failure) {
-        throw this.failure;
-      } else if (this.ended) {
-        return;
-      } else {
-        await new Promise<void>((resolve) => {
-          this.wake = resolve;
-        });
-        this.wake = undefined;
-      }
-    }
-  }
-}
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))

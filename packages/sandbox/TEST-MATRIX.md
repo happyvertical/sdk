@@ -43,3 +43,10 @@ The SDK extends its journal contract with the existing Work filesystem layout. T
 | Private custody | Host opens pre-provisioned directory and records | Canonical private directory and owner-only files | Relative or symlinked paths, public/nonregular/linked files, corrupt records fail closed | POSIX ownership, no-follow file open, bounded decoding | Filesystem integration |
 
 Validation: `pnpm --filter @happyvertical/sandbox test src/nomad-journal.test.ts`; package typecheck covers the public export. The archived SDK has no factory, so the compatibility test uses the Work writer’s original filename and JSON layout.
+
+## Local Docker, Kubernetes & Shared Contract coverage
+
+`pnpm --filter @happyvertical/sandbox test` also executes:
+- `src/docker.test.ts` (hardened Docker CLI flags, operator egress opt-in, non-root & mount confinement, foreground-only exec timeout preserving background processes, symlink-safe `readFile`/`writeFile`, start-failure/label-tamper cleanup, plus optional live-daemon verification when `SANDBOX_DOCKER_TEST_IMAGE` is set).
+- `src/kubernetes.test.ts` and `src/kubernetes-transport.test.ts` (hardened Pod securityContext, bounded diagnostic `/log` + Pod deletion on failure, foreground-only exec timeout preserving background servers, symlink-safe `readFile`/`writeFile`, TLS + Bearer auth + binary `v5.channel.k8s.io` loopback HTTP/WS transport).
+- `src/contract.test.ts` (shared executable `SandboxBackend` contract suite running identically across Nomad, Docker, and Kubernetes: scoped idempotent lifecycle, authorization/ownership, direct argv & nonzero exit, interactive non-TTY `openProcess`, output limits, workspace confinement, and backend timeout isolation semantics).
