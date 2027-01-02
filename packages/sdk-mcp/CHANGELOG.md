@@ -1,5 +1,13 @@
 # @happyvertical/sdk-mcp
 
+## 0.129.0
+
+### Patch Changes
+
+- @happyvertical/ai@0.129.0
+- @happyvertical/files@0.129.0
+- @happyvertical/utils@0.129.0
+
 ## 0.128.0
 
 ### Patch Changes

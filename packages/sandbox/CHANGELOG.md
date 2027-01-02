@@ -1,5 +1,11 @@
 # @happyvertical/sandbox
 
+## 0.129.0
+
+### Minor Changes
+
+- 5921065: Add hardened local Docker (`createDockerSandboxBackend`, `createDockerCliRunner`) and Kubernetes Pod (`createKubernetesSandboxBackend`, `createKubernetesTransport`) job-long `SandboxBackend` implementations with foreground-only exec timeout isolation, non-TTY stdio streaming, workspace-confined file I/O, and shared contract tests.
+
 ## 0.128.0
 
 ## 0.127.1
