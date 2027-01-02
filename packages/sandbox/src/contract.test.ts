@@ -394,6 +394,7 @@ async function createDockerHarness(
           stdout: Buffer.from(
             JSON.stringify([
               {
+                Id: `cid-${name}`,
                 State: { Running: true, Dead: false, Status: 'running' },
                 Config: { Labels: labels },
               },
@@ -520,8 +521,9 @@ async function createKubernetesHarness(
           return { status: 500, body: { status: 'Failure' } };
         }
         const manifest = structuredClone(body as Record<string, unknown>);
-        const name = (manifest.metadata as Record<string, unknown>)
-          .name as string;
+        const metadata = manifest.metadata as Record<string, unknown>;
+        const name = metadata.name as string;
+        metadata.uid = `uid-${name}`;
         manifest.status = {
           phase: 'Running',
           containerStatuses: [

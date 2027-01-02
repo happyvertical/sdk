@@ -47,7 +47,7 @@ export interface KubernetesExecSocket {
   readonly messages: AsyncIterable<Uint8Array>;
   send(frame: Uint8Array): Promise<void>;
   close(): void;
-  readonly protocol?: string;
+  readonly protocol: string;
 }
 
 /** Authenticated Kubernetes API server HTTP/exec transport supplied by the host. */
@@ -513,10 +513,8 @@ export function createKubernetesSandboxBackend(
       denied();
     }
     if (
-      typeof metadata.uid === 'string' &&
-      metadata.uid.length > 0 &&
       record.podUid &&
-      metadata.uid !== record.podUid
+      (typeof metadata.uid !== 'string' || metadata.uid !== record.podUid)
     ) {
       denied();
     }
@@ -822,9 +820,10 @@ export function createKubernetesSandboxBackend(
           }
           if (isPodRunning(pod, record)) {
             const metadata = object(pod.metadata);
-            if (typeof metadata.uid === 'string' && metadata.uid.length > 0) {
-              record.podUid = metadata.uid;
+            if (typeof metadata.uid !== 'string' || metadata.uid.length === 0) {
+              throw new SandboxError('protocol');
             }
+            record.podUid = metadata.uid;
             record.state = 'active';
             await save(record);
             return handle;
@@ -881,7 +880,7 @@ export function createKubernetesSandboxBackend(
           buildExecPath(record, execArgs),
           handshakeMs,
         );
-        if (socket.protocol && socket.protocol !== 'v5.channel.k8s.io') {
+        if (socket.protocol !== 'v5.channel.k8s.io') {
           socket.close();
           throw new SandboxError('protocol');
         }

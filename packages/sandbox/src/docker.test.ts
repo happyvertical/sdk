@@ -352,6 +352,13 @@ describe('DockerSandboxBackend', () => {
       code: 'invalid',
     });
 
+    const { backend: uidOnlyWithTmpfs } = await setup({
+      profiles: { 'node-sandbox': { image: 'node:22-alpine', user: '1000' } },
+    });
+    await expect(uidOnlyWithTmpfs.start(baseRequest)).rejects.toMatchObject({
+      code: 'invalid',
+    });
+
     const { backend: namedUserWithTmpfs } = await setup({
       profiles: { 'node-sandbox': { image: 'node:22-alpine', user: 'node' } },
     });
@@ -534,6 +541,18 @@ describe('DockerSandboxBackend', () => {
     await expect(proc.wait()).rejects.toMatchObject({ code: 'cleanup' });
     failRelease = false;
     await flaky.backend.stop(hFlaky);
+
+    // Workload args containing 'hv-kill' must still be cleanly cancellable immediately.
+    const cancelHost = await setup();
+    const hCancel = await cancelHost.backend.start(baseRequest);
+    const pCancel = await cancelHost.backend.openProcess(hCancel, {
+      executable: '/bin/sh',
+      argv: ['-c', 'echo hv-kill >/dev/null; sleep 30'],
+    });
+    await pCancel.cancel();
+    await expect(pCancel.wait()).rejects.toMatchObject({ code: 'cancelled' });
+    expect(await cancelHost.backend.status(hCancel)).toBe('running');
+    await cancelHost.backend.stop(hCancel);
   });
 
   const liveDockerImage = process.env.SANDBOX_DOCKER_TEST_IMAGE;

@@ -413,9 +413,9 @@ function normalizeProfile(
   }
   const readOnlyRootfs = profile.readOnlyRootfs === true;
   const workspaceTmpfs = profile.workspaceTmpfs !== false;
-  const ids = parseUserIds(user);
+  const ids = parseExplicitUserIds(user);
   if ((workspaceTmpfs || readOnlyRootfs) && (!ids.uid || !ids.gid)) {
-    // Named users cannot be mapped to host uid/gid tmpfs ownership without passwd lookup.
+    // Explicit numeric uid:gid is required when tmpfs ownership must match container uid/gid.
     invalid();
   }
   const network = profile.network ?? 'none';
@@ -538,10 +538,10 @@ function validateMount(
   invalid();
 }
 
-function parseUserIds(user: string): { uid?: string; gid?: string } {
-  const match = /^([1-9][0-9]*)(?::([1-9][0-9]*))?$/.exec(user);
+function parseExplicitUserIds(user: string): { uid?: string; gid?: string } {
+  const match = /^([1-9][0-9]*):([1-9][0-9]*)$/.exec(user);
   if (!match) return {};
-  return { uid: match[1], gid: match[2] ?? match[1] };
+  return { uid: match[1], gid: match[2] };
 }
 
 function isMissingContainerStderr(
@@ -661,10 +661,8 @@ export function createDockerSandboxBackend(
       denied();
     }
     if (
-      typeof inspected.Id === 'string' &&
-      inspected.Id.length > 0 &&
       record.containerId &&
-      inspected.Id !== record.containerId
+      (typeof inspected.Id !== 'string' || inspected.Id !== record.containerId)
     ) {
       denied();
     }
@@ -879,7 +877,7 @@ export function createDockerSandboxBackend(
             mount = validateMount(resolved, profile.workspaceRoot);
           }
         }
-        const ids = parseUserIds(profile.user);
+        const ids = parseExplicitUserIds(profile.user);
         const tmpfsOwnership =
           ids.uid && ids.gid ? `,uid=${ids.uid},gid=${ids.gid}` : '';
         const runArgs: string[] = [
@@ -963,9 +961,10 @@ export function createDockerSandboxBackend(
             throw new SandboxError('unavailable');
           }
           if (isContainerRunning(inspected)) {
-            if (typeof inspected.Id === 'string' && inspected.Id.length > 0) {
-              record.containerId = inspected.Id;
+            if (typeof inspected.Id !== 'string' || inspected.Id.length === 0) {
+              throw new SandboxError('protocol');
             }
+            record.containerId = inspected.Id;
             record.state = 'active';
             await save(record);
             return handle;

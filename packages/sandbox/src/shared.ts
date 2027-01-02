@@ -394,18 +394,27 @@ else
   cd -- "$canon_root" 2>/dev/null || exit 126
 fi
 exec 3<&0
+killed=0
+child=""
+trap 'killed=1; [ -n "$child" ] && kill -TERM "$child" 2>/dev/null || true' TERM INT
 printf '__HV_READY_%s__\\n' "$exec_id" >&2
+if [ "$killed" = 1 ]; then
+  exit 143
+fi
 "$@" <&3 3<&- &
 child=$!
 exec 3<&-
-trap 'kill -TERM "$child" 2>/dev/null || true' TERM INT
+if [ "$killed" = 1 ]; then
+  kill -TERM "$child" 2>/dev/null || true
+fi
 wait "$child"
 `.trim();
 
 // Uses kernel-owned /proc (Linux) or ps (macOS fixtures) rather than any workload-writable PID file,
+// splits exec_id across $1/$2 so the killer's own cmdline never contains the joined target ID,
 // and omits `--` from `kill` for strict compatibility with Debian/Ubuntu `dash`.
 const KILL_EXEC_SCRIPT = `
-exec_id=$1
+exec_id="\${1}\${2}"
 case "$exec_id" in
   ""|*[!0-9a-fA-F]*) exit 1 ;;
 esac
@@ -419,7 +428,6 @@ find_wrapper_pids() {
       [ "$p" = "$$" ] && continue
       cmd=$(tr '\\0' ' ' < "$c" 2>/dev/null || true)
       case "$cmd" in
-        *"hv-kill"*) continue ;;
         *"hv-exec $exec_id "*) printf '%s ' "$p" ;;
       esac
     done
@@ -430,7 +438,6 @@ find_wrapper_pids() {
       [ -n "$p" ] || continue
       [ "$p" = "$$" ] && continue
       case "$line" in
-        *"hv-kill"*) continue ;;
         *"hv-exec $exec_id "*) printf '%s ' "$p" ;;
       esac
     done
@@ -494,6 +501,8 @@ if [ -n "$roots" ]; then
     kill -TERM "$p" 2>/dev/null || true
   done
   sleep 0.05 2>/dev/null || sleep 1
+  # Re-collect after SIGTERM in case a child spawned concurrently before wrapper observed signal.
+  pids=$(collect_tree "$roots $pids")
   for p in $pids; do
     case "$p" in
       ""|*[!0-9]*) continue ;;
@@ -635,16 +644,33 @@ try:
             while written < len(view):
                 written += os.write(tmp_fd, view[written:])
         os.fsync(tmp_fd)
+        tmp_st = os.fstat(tmp_fd)
+        src_st = os.lstat(tmp_name, dir_fd=cur_fd)
+        if (
+            stat.S_ISLNK(src_st.st_mode)
+            or not stat.S_ISREG(src_st.st_mode)
+            or src_st.st_dev != tmp_st.st_dev
+            or src_st.st_ino != tmp_st.st_ino
+        ):
+            sys.exit(13)
+        try:
+            existing_st = os.lstat(file_name, dir_fd=cur_fd)
+            if stat.S_ISLNK(existing_st.st_mode) or not stat.S_ISREG(existing_st.st_mode):
+                sys.exit(13)
+        except FileNotFoundError:
+            pass
+        os.replace(tmp_name, file_name, src_dir_fd=cur_fd, dst_dir_fd=cur_fd)
+        tmp_created = False
+        dst_st = os.lstat(file_name, dir_fd=cur_fd)
+        if (
+            stat.S_ISLNK(dst_st.st_mode)
+            or not stat.S_ISREG(dst_st.st_mode)
+            or dst_st.st_dev != tmp_st.st_dev
+            or dst_st.st_ino != tmp_st.st_ino
+        ):
+            sys.exit(13)
     finally:
         os.close(tmp_fd)
-    try:
-        existing_st = os.lstat(file_name, dir_fd=cur_fd)
-        if stat.S_ISLNK(existing_st.st_mode) or not stat.S_ISREG(existing_st.st_mode):
-            sys.exit(13)
-    except FileNotFoundError:
-        pass
-    os.replace(tmp_name, file_name, src_dir_fd=cur_fd, dst_dir_fd=cur_fd)
-    tmp_created = False
 except OSError as e:
     if e.errno in (errno.ELOOP, errno.ENOTDIR, errno.EISDIR, errno.EACCES, errno.EPERM):
         sys.exit(13)
@@ -699,12 +725,14 @@ export function buildKillExecArgv(options: {
   shellExecutable: string;
   execId: string;
 }): string[] {
+  const half = Math.floor(options.execId.length / 2);
   return [
     options.shellExecutable,
     '-c',
     KILL_EXEC_SCRIPT,
     'hv-kill',
-    options.execId,
+    options.execId.slice(0, half),
+    options.execId.slice(half),
   ];
 }
 
