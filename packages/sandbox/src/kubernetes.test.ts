@@ -39,13 +39,10 @@ function createFakeKubernetesHost(workspaceDir: string, stateDir: string) {
   let uidSeq = 0;
 
   const translateArg = (arg: string) => {
+    if (arg === workspaceDir || arg.startsWith(`${workspaceDir}/`)) return arg;
     if (arg === '/workspace') return workspaceDir;
     if (arg.startsWith('/workspace/')) {
       return `${workspaceDir}${arg.slice('/workspace'.length)}`;
-    }
-    if (arg === '/tmp') return stateDir;
-    if (arg.startsWith('/tmp/')) {
-      return `${stateDir}${arg.slice('/tmp'.length)}`;
     }
     return arg;
   };

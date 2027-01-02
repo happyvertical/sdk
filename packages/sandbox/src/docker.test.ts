@@ -41,13 +41,10 @@ function createFakeDockerHost(workspaceDir: string, stateDir: string) {
   let tamperLabels = false;
 
   const translateArg = (arg: string) => {
+    if (arg === workspaceDir || arg.startsWith(`${workspaceDir}/`)) return arg;
     if (arg === '/workspace') return workspaceDir;
     if (arg.startsWith('/workspace/')) {
       return `${workspaceDir}${arg.slice('/workspace'.length)}`;
-    }
-    if (arg === '/tmp') return stateDir;
-    if (arg.startsWith('/tmp/')) {
-      return `${stateDir}${arg.slice('/tmp'.length)}`;
     }
     return arg;
   };

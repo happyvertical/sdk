@@ -37,13 +37,10 @@ interface ContractHarness {
 
 function createLocalExecEnv(workspaceDir: string, stateDir: string) {
   const translateArg = (arg: string) => {
+    if (arg === workspaceDir || arg.startsWith(`${workspaceDir}/`)) return arg;
     if (arg === '/workspace') return workspaceDir;
     if (arg.startsWith('/workspace/')) {
       return `${workspaceDir}${arg.slice('/workspace'.length)}`;
-    }
-    if (arg === '/tmp') return stateDir;
-    if (arg.startsWith('/tmp/')) {
-      return `${stateDir}${arg.slice('/tmp'.length)}`;
     }
     return arg;
   };
@@ -198,7 +195,10 @@ async function createNomadHarness(
         }
       }
 
-      const child = localEnv.spawnCommand(execArgv, execCwd);
+      const child = spawn(execArgv[0], execArgv.slice(1), {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        cwd: execCwd,
+      });
       activeChildren.add(child);
       child.stdin.on('error', () => {});
       child.on('error', () => {
