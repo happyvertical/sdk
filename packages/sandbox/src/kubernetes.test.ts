@@ -454,11 +454,15 @@ describe('KubernetesSandboxBackend', () => {
   });
 
   it('releases foreground lock if exec handshake stalls and times out', async () => {
-    const { backend, host } = await setup({ lifecycleTimeoutMs: 250 });
+    const { backend, host } = await setup({ lifecycleTimeoutMs: 2000 });
     const handle = await backend.start(baseRequest);
     host.setStallHandshake('once');
     await expect(
-      backend.openProcess(handle, { executable: 'echo', argv: ['hi'] }),
+      backend.openProcess(handle, {
+        executable: 'echo',
+        argv: ['hi'],
+        timeoutMs: 80,
+      }),
     ).rejects.toMatchObject({ code: 'timeout' });
     // Subsequent exec succeeds because cleanup confirmed termination and released lock.
     const res = await backend.exec(handle, {

@@ -421,7 +421,8 @@ esac
 
 find_wrapper_pids() {
   if [ -d /proc ]; then
-    for c in /proc/[0-9]*/cmdline; do
+    matches=$(grep -Fl "$exec_id" /proc/[0-9]*/cmdline 2>/dev/null || true)
+    for c in $matches; do
       [ -r "$c" ] || continue
       p=\${c#/proc/}
       p=\${p%%/*}
