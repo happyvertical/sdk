@@ -49,6 +49,17 @@ export interface SandboxProcess {
 
 export type SandboxStatus = 'running' | 'starting' | 'stopped';
 
+/** Durable or in-memory custody store serializing operations per sandbox handle ID. */
+export interface SandboxJournal<TRecord> {
+  withLock<T>(
+    id: string,
+    action: (
+      record: TRecord | undefined,
+      save: (record: TRecord) => Promise<void>,
+    ) => Promise<T>,
+  ): Promise<T>;
+}
+
 export interface SandboxBackend {
   start(request: SandboxStartRequest): Promise<SandboxHandle>;
   exec(

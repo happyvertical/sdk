@@ -1,6 +1,6 @@
 # @happyvertical/sandbox
 
-Job-long sandbox operations and a Nomad Docker allocation backend. The host owns the active job scope, deployment profile, workspace materialization, authentication, and durable custody of allocations. The SDK has no orchestrator or provider dependency.
+Job-long sandbox operations with Nomad Docker allocation, local Docker, and Kubernetes Pod backends. The host owns the active job scope, deployment profile, workspace materialization, authentication, and durable custody. The SDK has no orchestrator or provider dependency.
 
 ## Usage
 
@@ -98,3 +98,20 @@ const journal = createFileNomadSandboxJournal('/srv/nomad/custody');
 Provision the existing directory as an absolute, canonical path owned by the host account with owner-only permissions, under trusted parents. Keep the path stable while the journal runs and outside worker access. Each save atomically replaces an owner-only JSON record of at most 64 KiB and syncs it before returning. Committed saves survive rejected callbacks. The layout matches the Work host journal's SHA-256-derived `.json` records and `.lock` directories.
 
 One journal instance queues actions for each ID. A concurrent holder in another instance or process, or a lock left after a crash or uncertain write, causes an `uncertain` error. An I/O failure during release also returns `uncertain` without exposing the custody path. Saved records remain committed. If the lock remains, keep it until an operator verifies no writer is active and reconciles the journal with Nomad. For hosts on multiple machines, supply a durable journal with shared locking.
+
+## Local Docker backend
+
+`createDockerSandboxBackend(options)` provides a hardened local Docker job-long `SandboxBackend` using `createDockerCliRunner()` by default (or an injectable `DockerRunner` for tests and custom runners).
+
+- **Hardened defaults:** `--network none` (non-`'none'` networks require `allowEgress: true`; `host` and `container:*` are always denied), `--cap-drop ALL`, `--security-opt no-new-privileges`, non-root numeric `--user` (e.g., `65532:65532`; required when tmpfs mounts are enabled), `--memory`, `--cpus`, `--pids-limit`, `--init`, opaque authorization-bound container names (`hv-sbx-<hash24>`) and labels (including profile digest), and zero host secrets in container env/spec.
+- **Foreground-only exec timeouts:** Each `exec` or `openProcess` runs a startup readiness handshake and tracks the foreground wrapper via kernel process state (without workload-writable PID files); timing out or cancelling kills only that foreground process tree while keeping the container and any background servers alive across subsequent `exec` calls.
+- **Workspace confinement:** `readFile` and `writeFile` delegate to `helperExecutable` when configured, or use a descriptor-pinned `python3` (`openat` + `O_NOFOLLOW` + `fstat`) implementation (failing closed when neither is available), rejecting traversal, backslashes, control characters, and symlink swaps while enforcing `maxBytes` / `maxOutputBytes`.
+- **Cleanup & reconciliation:** `stop`, start failures, and start timeouts run `docker rm -f` and verify container removal; repeated `start` calls with the same `(scopeId, idempotencyKey)` reconcile matching live containers idempotently.
+
+## Kubernetes Pod backend
+
+`createKubernetesSandboxBackend(options)` and `createKubernetesTransport(options)` provide a hardened Kubernetes Pod job-long `SandboxBackend` over an authenticated HTTP + binary WebSocket (`v5.channel.k8s.io` / `v4.channel.k8s.io`) transport.
+
+- **Hardened Pod spec:** `restartPolicy: 'Never'`, `automountServiceAccountToken: false`, `enableServiceLinks: false`, `hostNetwork: false`, `hostPID: false`, `hostIPC: false`, `runAsNonRoot: true`, non-zero UID/GID/fsGroup, `allowPrivilegeEscalation: false`, `capabilities: { drop: ['ALL'] }`, `seccompProfile: { type: 'RuntimeDefault' }`, resource requests/limits, and authorization-bound pod names (`hv-sbx-<hash24>`) and annotations.
+- **Foreground-only exec timeouts & streaming:** Non-TTY `openProcess` requires `v5.channel.k8s.io` and streams binary channel frames (`0` stdin, `1` stdout, `2` stderr, `3` status, `255` close stdin); foreground timeouts/cancellations terminate only the foreground exec tree via kernel process state while preserving running background servers.
+- **Bounded logs, file I/O & cleanup:** Diagnostic log fetches on failed Pod startup cap `tailLines` and `limitBytes`; `readFile` and `writeFile` enforce workspace confinement and `maxBytes`; `stop` and startup failures delete the Pod (`DELETE ?gracePeriodSeconds=0`) and confirm removal via `404` readback.
