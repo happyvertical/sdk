@@ -886,10 +886,14 @@ export function createKubernetesSandboxBackend(
         }
       } catch (error) {
         if (trackForeground) {
-          await killForegroundExec(record, execId).catch(() => {});
+          await killForegroundExec(record, execId);
         }
-        record.processPending = false;
-        await save(record).catch(() => {});
+        try {
+          record.processPending = false;
+          await save(record);
+        } catch {
+          throw new SandboxError('cleanup');
+        }
         throw error;
       }
 

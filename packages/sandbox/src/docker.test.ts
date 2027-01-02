@@ -550,6 +550,26 @@ describe('DockerSandboxBackend', () => {
     await expect(pCancel.wait()).rejects.toMatchObject({ code: 'cancelled' });
     expect(await cancelHost.backend.status(hCancel)).toBe('running');
     await cancelHost.backend.stop(hCancel);
+
+    // Forced-kill timer in createDockerCliRunner must survive rejection and SIGKILL SIGTERM-ignoring children.
+    const pidFile = join(cancelHost.stateDir, 'sigterm-ignore.pid');
+    const cliRunner = createDockerCliRunner({ executable: process.execPath });
+    const abortCtrl = new AbortController();
+    const timer = setTimeout(() => abortCtrl.abort(), 50);
+    await expect(
+      cliRunner.run(
+        [
+          '-e',
+          `const fs=require('fs'); process.on('SIGTERM',()=>{}); fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(()=>{},1000);`,
+        ],
+        { signal: abortCtrl.signal },
+      ),
+    ).rejects.toMatchObject({ code: 'timeout' });
+    clearTimeout(timer);
+    const leakedPid = Number(await readFile(pidFile, 'utf8'));
+    expect(leakedPid).toBeGreaterThan(0);
+    await new Promise<void>((res) => setTimeout(res, 250));
+    expect(() => process.kill(leakedPid, 0)).toThrow();
   });
 
   const liveDockerImage = process.env.SANDBOX_DOCKER_TEST_IMAGE;

@@ -221,9 +221,15 @@ export function createDockerCliRunner(
         const finish = (fn: () => void) => {
           if (settled) return;
           settled = true;
-          clearTimeout(killTimer);
           runOptions.signal.removeEventListener('abort', onAbort);
           fn();
+        };
+
+        const clearKillTimer = () => {
+          if (killTimer !== undefined) {
+            clearTimeout(killTimer);
+            killTimer = undefined;
+          }
         };
 
         const terminateChild = () => {
@@ -232,13 +238,16 @@ export function createDockerCliRunner(
           } catch {
             /* ignore */
           }
-          killTimer = setTimeout(() => {
-            try {
-              child.kill('SIGKILL');
-            } catch {
-              /* ignore */
-            }
-          }, 100);
+          if (killTimer === undefined) {
+            killTimer = setTimeout(() => {
+              killTimer = undefined;
+              try {
+                child.kill('SIGKILL');
+              } catch {
+                /* ignore */
+              }
+            }, 100);
+          }
         };
 
         const onAbort = () => {
@@ -265,9 +274,11 @@ export function createDockerCliRunner(
           collectChunk(stderrChunks, chunk),
         );
         child.on('error', () => {
+          clearKillTimer();
           finish(() => rejectRun(new SandboxError('unavailable')));
         });
         child.on('close', (code) => {
+          clearKillTimer();
           finish(() =>
             resolveRun({
               exitCode: code ?? 1,
@@ -1034,8 +1045,15 @@ export function createDockerSandboxBackend(
           clearTimeout(timer);
         }
       } catch (error) {
-        record.processPending = false;
-        await save(record).catch(() => {});
+        if (trackForeground) {
+          await killForegroundExec(record, execId);
+        }
+        try {
+          record.processPending = false;
+          await save(record);
+        } catch {
+          throw new SandboxError('cleanup');
+        }
         throw error instanceof SandboxError
           ? error
           : new SandboxError(

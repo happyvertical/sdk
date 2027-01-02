@@ -34,7 +34,8 @@ function createFakeKubernetesHost(workspaceDir: string, stateDir: string) {
   let podPhaseOverride: string | undefined;
   let tamperAnnotation = false;
   let denyDelete = false;
-  let stallHandshake = false;
+  let stallHandshake: boolean | 'once' = false;
+  let failOpenExec = false;
   let lastLogQuery: string | undefined;
   let uidSeq = 0;
 
@@ -120,7 +121,11 @@ function createFakeKubernetesHost(workspaceDir: string, stateDir: string) {
     },
 
     async openExec(path, signal): Promise<KubernetesExecSocket> {
+      if (failOpenExec) {
+        throw new Error('exec transport unavailable');
+      }
       if (stallHandshake) {
+        if (stallHandshake === 'once') stallHandshake = false;
         await new Promise<never>((_resolve, reject) => {
           signal.addEventListener('abort', () => reject(new Error('aborted')), {
             once: true,
@@ -249,8 +254,11 @@ function createFakeKubernetesHost(workspaceDir: string, stateDir: string) {
     setDenyDelete(value: boolean) {
       denyDelete = value;
     },
-    setStallHandshake(value: boolean) {
+    setStallHandshake(value: boolean | 'once') {
       stallHandshake = value;
+    },
+    setFailOpenExec(value: boolean) {
+      failOpenExec = value;
     },
   };
 }
@@ -446,14 +454,13 @@ describe('KubernetesSandboxBackend', () => {
   });
 
   it('releases foreground lock if exec handshake stalls and times out', async () => {
-    const { backend, host } = await setup({ lifecycleTimeoutMs: 50 });
+    const { backend, host } = await setup({ lifecycleTimeoutMs: 250 });
     const handle = await backend.start(baseRequest);
-    host.setStallHandshake(true);
+    host.setStallHandshake('once');
     await expect(
       backend.openProcess(handle, { executable: 'echo', argv: ['hi'] }),
     ).rejects.toMatchObject({ code: 'timeout' });
-    host.setStallHandshake(false);
-    // Subsequent exec succeeds because Pod stayed alive and lock was cleared.
+    // Subsequent exec succeeds because cleanup confirmed termination and released lock.
     const res = await backend.exec(handle, {
       executable: 'echo',
       argv: ['recovered'],
@@ -502,5 +509,19 @@ describe('KubernetesSandboxBackend', () => {
     await expect(proc.wait()).rejects.toMatchObject({ code: 'cleanup' });
     failRelease = false;
     await flaky.backend.stop(hFlaky);
+
+    // If handshake fails AND cleanup exec fails, processPending must stay true until Pod is stopped.
+    const failCleanup = await setup({ lifecycleTimeoutMs: 50 });
+    const hFail = await failCleanup.backend.start(baseRequest);
+    failCleanup.host.setFailOpenExec(true);
+    await expect(
+      failCleanup.backend.openProcess(hFail, { executable: 'echo' }),
+    ).rejects.toMatchObject({ code: 'cleanup' });
+    failCleanup.host.setFailOpenExec(false);
+    await expect(
+      failCleanup.backend.openProcess(hFail, { executable: 'echo' }),
+    ).rejects.toMatchObject({ code: 'unavailable' });
+    await failCleanup.backend.stop(hFail);
+    expect(await failCleanup.backend.status(hFail)).toBe('stopped');
   });
 });
